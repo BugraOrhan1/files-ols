@@ -14,13 +14,15 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 from .fileio import read_json, write_json
 from . import SOFTWARE_VERSION
 from .export import ExportBlocked, export_result
 from .background import read_status, request_stop, start_background
-from .diagnostics import app_logger, close_logger, create_bundle
+from .diagnostics import app_logger, close_logger, create_bundle, flush_logger
+from .offthread import OffThread, stall_text
 from .practice import family_line, read_stats, summary_line
 from .generate import GenerationRejected, GenerationResult, available_profiles, generate
 from .ols_versions import profile_label
@@ -138,7 +140,8 @@ class TunerApp:
         self.tk, self.ttk, self.root = tk, ttk, root
         self.store = store or PackageStore()
         self.settings = Settings(self.store)
-        self.log = app_logger(self.store.root)
+        # the log file is on the library disk: write it from a thread, never from the window
+        self.log = app_logger(self.store.root, background=not synchronous)
         self.log.info("App gestart (versie %s)", SOFTWARE_VERSION)
         root.report_callback_exception = self._on_error
         self.package = None
@@ -152,6 +155,13 @@ class TunerApp:
         self._closed = False
         self._loading = False
         self._after_ids: dict[str, str] = {}
+        # every read of the library disk after start goes through here, off the window thread
+        self._disk = OffThread(lambda done, result, error: self._results.put((None, done, result, error)),
+                               inline=synchronous)
+        self._stats: dict = {}
+        self._stats_at = float("-inf")
+        if synchronous:
+            self._stats = read_stats(self.store.root)
 
         root.title("OLS Tuner")
         root.geometry("780x700")
@@ -311,13 +321,36 @@ class TunerApp:
         return {"hint": self.original.name if self.original else "",
                 "min_similarity": pct("min_similarity", 70), "min_coverage": pct("min_coverage", 100),
                 # minimum similarity per ECU family learned from practice
-                "family_floor": read_stats(self.store.root).get("floors", {})}
+                "family_floor": self._stats.get("floors", {})}
 
     def poll_background(self) -> None:
-        """Show background library progress and load new versions automatically."""
+        """Show background library progress and load new versions automatically.
 
+        The files are read off the window thread: a stalled library disk then
+        shows a message instead of freezing the app."""
+
+        store, with_stats = self.store, time.monotonic() - self._stats_at > 60
+
+        def read():
+            return read_status(store.root), store.active_id(), read_stats(store.root) if with_stats else None
+
+        if self._disk.submit(read, self._background_read):
+            if with_stats:
+                self._stats_at = time.monotonic()
+        else:
+            stall = stall_text(self._disk.waiting())
+            if stall:
+                self.bg_var.set(stall)
+        if not self._closed and self.root.winfo_exists():
+            self._after_ids["poll"] = self.root.after(2000, self.poll_background)
+
+    def _background_read(self, result, error) -> None:
+        if error is not None or self._closed:
+            return
+        status, active, stats = result
+        if stats is not None:
+            self._stats = stats
         try:
-            status = read_status(self.store.root)
             if status["running"]:
                 cur = status.get("current") or {}
                 where = f" – {cur['source']}: {cur['done']} van {cur['found']} projecten" if cur else ""
@@ -325,24 +358,31 @@ class TunerApp:
                 self.bg_var.set(f"Bibliotheek wordt op de achtergrond bijgewerkt{where}{phase}. U kunt gewoon doorwerken.")
             else:
                 self.bg_var.set("")
-            active = self.store.active_id()
             if active and active != self.active_id:
                 self.reload_package()
                 if self.package is not None and status["running"]:
                     self.bg_var.set(self.bg_var.get() + "  Nieuwe bibliotheekversie geladen.")
         except Exception:
             pass
-        if not self._closed and self.root.winfo_exists():
-            self._after_ids["poll"] = self.root.after(2000, self.poll_background)
 
     # ----- actions ----------------------------------------------------------
     def choose_original(self) -> None:
-        from tkinter import filedialog
+        from tkinter import TclError, filedialog
 
-        path = filedialog.askopenfilename(
-            title="Open origineel (AutoTuner-uitlezing)",
-            filetypes=[("Uitleesbestanden", "*.bin *.ori *.BIN *.ORI"), ("Alle bestanden", "*.*")],
-        )
+        # start in a local folder: Windows' open window can hang on an unreachable network share
+        start = self.original.parent if self.original is not None else Path.home() / "Downloads"
+        try:
+            with quiet_native_faults():
+                path = filedialog.askopenfilename(
+                    title="Open origineel (AutoTuner-uitlezing)", parent=self.root,
+                    initialdir=str(start) if start.is_dir() else str(Path.home()),
+                    filetypes=[("Uitleesbestanden", "*.bin *.ori *.BIN *.ORI"), ("Alle bestanden", "*.*")],
+                )
+        except TclError as exc:
+            self.log.error("Openvenster mislukt: %s", exc)
+            self.message.show("error", "Het Windows-openvenster werkte niet",
+                              f"{exc}\nProbeer het opnieuw, of start de app opnieuw.")
+            return
         if path:
             self.set_original(Path(path))
 
@@ -491,10 +531,10 @@ class TunerApp:
         profile = self._profile_key()
         if not profile:
             return
-        path, package, options, contracts = self.original, self.package, self._transfer_options(), self.store.contracts()
+        path, package, options, store = self.original, self.package, self._transfer_options(), self.store
 
         def work():
-            return generate(path.read_bytes(), profile, package, contracts, **options)
+            return generate(path.read_bytes(), profile, package, store.contracts(), **options)
 
         def done(result, error) -> None:
             if error is not None:
@@ -520,7 +560,7 @@ class TunerApp:
                 lines.append(overview)
         lines.append(f"Tuning: {profile_label(result.profile)}  ·  ECU: {result.identity['family']}  ·  "
                      f"{len(result.changes)} gebieden worden aangepast.")
-        practice = family_line(read_stats(self.store.root), result.family_key)
+        practice = family_line(self._stats, result.family_key)
         if practice:
             lines.append(practice)
         if not result.integrity["ready_for_use"]:
@@ -637,6 +677,7 @@ class TunerApp:
                                             filetypes=[("ZIP-bestand", "*.zip")])
         if not path:
             return None
+        flush_logger(self.log)
         bundle = create_bundle(self.store, Path(path))
         self.log.info("Diagnose opgeslagen: %s", bundle)
         messagebox.showinfo("Diagnose opgeslagen",
@@ -779,6 +820,8 @@ class LibraryWindow:
         self.last_log: list[str] = []
         self.last_state = None
         self._ui_queue: queue.Queue = queue.Queue()
+        self._disk = OffThread(lambda done, result, error: app._results.put((None, done, result, error)),
+                               inline=app.synchronous)
         self._variant_rows: dict[str, list] = {}
         self.notebook = ttk.Notebook(self.win)
         self.notebook.pack(fill="both", expand=True, padx=12, pady=12)
@@ -980,8 +1023,22 @@ class LibraryWindow:
         self.progress_var.set("Stoppen… lopende projecten worden afgemaakt, daarna wordt geleerd van wat al gescand is.")
 
     def poll(self, once: bool = False) -> None:
+        """Read the progress off the window thread (the disk can stall), then show it."""
+
+        root = self.app.store.root
+        if not self._disk.submit(lambda: read_status(root), self._show_status):
+            stall = stall_text(self._disk.waiting())
+            if stall:
+                self.progress_var.set(stall)
+        if not once and self.win.winfo_exists():
+            self._poll_id = self.win.after(1000, self.poll)
+
+    def _show_status(self, status, error) -> None:
+        if not self.win.winfo_exists():
+            return
         try:
-            status = read_status(self.app.store.root)
+            if error is not None:
+                raise error
             running = status["running"]
             self.run_button.configure(state="disabled" if running else "normal")
             self.practice_button.configure(state="disabled" if running else "normal")
@@ -1024,8 +1081,6 @@ class LibraryWindow:
                     self.refresh()
         except Exception as exc:
             self.progress_var.set(f"Status kon niet worden gelezen: {exc}")
-        if not once and self.win.winfo_exists():
-            self._poll_id = self.win.after(1000, self.poll)
 
     # ----- Overzicht --------------------------------------------------------
     def _build_overview(self, tab) -> None:
@@ -1394,6 +1449,53 @@ class LibraryWindow:
         threading.Thread(target=work, daemon=True).start()
 
 
+_CRASH_FILE = None
+CLEAN_EXIT = "--- netjes afgesloten"
+
+
+class quiet_native_faults:
+    """While Windows' own open window runs, its shell extensions raise and
+    handle COM errors (0x80040155, 0x800706ba). faulthandler wrote those to
+    crash.log as "Windows fatal exception" although nothing crashed and the
+    app went on. A real crash is still seen: that session has no
+    "netjes afgesloten" line."""
+
+    def __enter__(self):
+        import faulthandler
+
+        self.was = faulthandler.is_enabled() and _CRASH_FILE is not None
+        if self.was:
+            faulthandler.disable()
+        return self
+
+    def __exit__(self, *exc):
+        import faulthandler
+
+        if self.was:
+            faulthandler.enable(file=_CRASH_FILE, all_threads=True)
+        return False
+
+
+def previous_session_ended_cleanly(text: str) -> bool:
+    """True when the last session in crash.log closed normally. Logs from
+    before this check (no clean-exit lines at all) are not judged."""
+
+    if CLEAN_EXIT not in text:
+        return True
+    return CLEAN_EXIT in text[text.rfind("--- start"):]
+
+
+def _mark_clean_exit() -> None:
+    if _CRASH_FILE is not None:
+        from datetime import datetime
+
+        try:
+            _CRASH_FILE.write(f"{CLEAN_EXIT} {datetime.now():%Y-%m-%d %H:%M:%S} ---\n")
+            _CRASH_FILE.flush()
+        except (OSError, ValueError):
+            pass
+
+
 def _install_crash_logging(root: Path) -> None:
     """Record every crash: Python errors anywhere (also in threads) go to
     app.log, hard crashes (e.g. a native fault) to crash.log."""
@@ -1401,13 +1503,25 @@ def _install_crash_logging(root: Path) -> None:
     import faulthandler
     import traceback
 
-    log = app_logger(root)
+    global _CRASH_FILE
+    from datetime import datetime
+
+    log = app_logger(root, background=True)
     try:
         root.mkdir(parents=True, exist_ok=True)
-        crash_file = open(root / "crash.log", "a", encoding="utf-8")
-        crash_file.write(f"\n--- start {SOFTWARE_VERSION} ---\n")
+        path = root / "crash.log"
+        try:
+            earlier = path.read_bytes()[-200_000:].decode("utf-8", "replace")
+        except OSError:
+            earlier = ""
+        if not previous_session_ended_cleanly(earlier):
+            log.warning("De vorige sessie is niet netjes afgesloten (vastgelopen, gecrasht of pc uitgezet); "
+                        "zie crash.log.")
+        crash_file = open(path, "a", encoding="utf-8")
+        crash_file.write(f"\n--- start {SOFTWARE_VERSION} {datetime.now():%Y-%m-%d %H:%M:%S} ---\n")
         crash_file.flush()
         faulthandler.enable(file=crash_file, all_threads=True)
+        _CRASH_FILE = crash_file
     except OSError:
         pass
 
@@ -1459,6 +1573,7 @@ def main(argv: list[str] | None = None) -> int:
             root.update()
         root.after(1500, root.destroy)
     root.mainloop()
+    _mark_clean_exit()
     return 0
 
 

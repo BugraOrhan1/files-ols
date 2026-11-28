@@ -12,12 +12,14 @@ import json
 import logging
 import os
 import platform
+import queue
 import sqlite3
 import sys
+import time
 import zipfile
 from collections import Counter
 from datetime import datetime, timezone
-from logging.handlers import RotatingFileHandler
+from logging.handlers import QueueHandler, QueueListener, RotatingFileHandler
 from pathlib import Path
 
 from . import SOFTWARE_VERSION
@@ -25,8 +27,12 @@ from . import SOFTWARE_VERSION
 APP_LOG = "app.log"
 
 
-def app_logger(root: Path) -> logging.Logger:
-    """One logger per data folder, writing to ``<root>/app.log``."""
+def app_logger(root: Path, background: bool = False) -> logging.Logger:
+    """One logger per data folder, writing to ``<root>/app.log``.
+
+    ``background``: the app's window must never wait for the log file (it is
+    on the library disk, which can stall), so lines go through a queue and a
+    thread writes them; ``flush_logger`` waits until they are written."""
 
     name = "ols_tuner.app." + str(abs(hash(str(Path(root).resolve()))))
     logger = logging.getLogger(name)
@@ -36,15 +42,45 @@ def app_logger(root: Path) -> logging.Logger:
             handler = RotatingFileHandler(root / APP_LOG, maxBytes=2_000_000, backupCount=2, encoding="utf-8",
                                           delay=True)
             handler.setFormatter(logging.Formatter("%(asctime)s  %(levelname)-7s %(message)s"))
-            logger.addHandler(handler)
         except OSError:
-            logger.addHandler(logging.NullHandler())
+            handler = logging.NullHandler()
+        if background:
+            lines: queue.Queue = queue.Queue()
+            listener = QueueListener(lines, handler)
+            listener.start()
+            logger.addHandler(QueueHandler(lines))
+            logger._ols_listener = listener  # type: ignore[attr-defined]
+        else:
+            logger.addHandler(handler)
         logger.setLevel(logging.INFO)
         logger.propagate = False
     return logger
 
 
+def flush_logger(logger: logging.Logger, timeout: float = 5.0) -> bool:
+    """Wait (at most ``timeout`` s) until queued lines are in the file;
+    False when the writer is still busy (stalled disk)."""
+
+    listener = getattr(logger, "_ols_listener", None)
+    if listener is None:
+        return True
+    deadline = time.monotonic() + timeout
+    while listener.queue.unfinished_tasks and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return not listener.queue.unfinished_tasks
+
+
 def close_logger(logger: logging.Logger) -> None:
+    listener = getattr(logger, "_ols_listener", None)
+    if listener is not None:
+        written = flush_logger(logger, timeout=2.0)
+        # stop the writer without waiting for it: it may be stuck on a stalled disk (daemon thread)
+        listener.enqueue_sentinel()
+        listener._thread = None  # type: ignore[attr-defined]
+        del logger._ols_listener  # type: ignore[attr-defined]
+        if written:  # a writer stuck on the disk holds the file lock: closing would wait for it
+            for handler in listener.handlers:
+                handler.close()
     for handler in list(logger.handlers):
         handler.close()
         logger.removeHandler(handler)

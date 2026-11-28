@@ -44,6 +44,33 @@ class AppTests(unittest.TestCase):
         gc.collect()
         self.tmp.cleanup()
 
+    def test_window_keeps_working_while_the_library_disk_stalls(self):
+        # 28-11-2026: the USB disk stalled and the app showed "Not responding" for hours.
+        import threading
+        import time
+        from unittest import mock
+
+        from ols_platform.tuning import app as app_module
+        from ols_platform.tuning.offthread import OffThread
+
+        gate = threading.Event()
+        self.app._disk = OffThread(lambda done, result, error: self.app._results.put((None, done, result, error)))
+        window = self.app.open_library()
+        window._disk = OffThread(lambda done, result, error: self.app._results.put((None, done, result, error)))
+        with mock.patch.object(app_module, "read_status", side_effect=lambda root: gate.wait(10) or {}):
+            started = time.monotonic()
+            for _ in range(3):
+                self.app.poll_background()
+                window.poll(once=True)
+            self.assertLess(time.monotonic() - started, 2)
+            with mock.patch.object(OffThread, "waiting", return_value=90):
+                self.app.poll_background()
+                window.poll(once=True)
+            self.assertIn("reageert niet (al 1 min)", self.app.bg_var.get())
+            self.assertIn("reageert niet", window.progress_var.get())
+            gate.set()
+        window.win.destroy()
+
     def test_first_start_explains_what_to_do(self):
         self.assertIn("bibliotheek", self.app.status_text.lower())
         self.assertEqual(str(self.app.make_button["state"]), "disabled")
