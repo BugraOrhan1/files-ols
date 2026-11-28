@@ -73,6 +73,63 @@ def similarity(input_fp: array, donor_fp: array) -> float:
     return match / informative if informative else 0.0
 
 
+def _uninformative(values: array) -> tuple[int, ...]:
+    """Positions :func:`similarity` skips for this donor (padding / uniform bytes)."""
+
+    return tuple(i for i, b in enumerate(values) if b in (0, 0xFFFFFFFF) or b == (b & 0xFF) * 0x01010101)
+
+
+_REPEATS: dict[tuple[int, int], int] = {}
+
+
+def _repeat(words: int, word: int) -> int:
+    key = (words, word)
+    if key not in _REPEATS:
+        _REPEATS[key] = int.from_bytes(array("I", [word] * words).tobytes(), "little")
+    return _REPEATS[key]
+
+
+class Fingerprint:
+    """A donor fingerprint prepared for :func:`fast_similarity` (exactly the
+    same score as :func:`similarity`, many times faster: the words are XORed
+    as one big number, skipped words are forced non-zero by a mask, and the
+    equal (zero) words are counted in C)."""
+
+    __slots__ = ("value", "words", "skip_mask", "skipped")
+
+    def __init__(self, values: array) -> None:
+        self.words = n = len(values)
+        self.value = v = int.from_bytes(values.tobytes(), "little")
+        # A word is skipped when its four bytes are equal (0, 0xFFFFFFFF and
+        # every other uniform word): XOR with itself shifted one byte, keep
+        # the three in-word byte differences and fold them onto bit 0.
+        ones, low24 = _repeat(n, 1), _repeat(n, 0x00FFFFFF)
+        u = (v ^ (v >> 8)) & low24
+        for shift in (12, 6, 3, 2, 1):
+            u |= u >> shift
+        informative = u & ones
+        self.skip_mask = ones ^ informative
+        self.skipped = n - informative.bit_count()
+
+
+def fast_similarity(input_value: int, input_words: int, donor: "Fingerprint") -> float:
+    words = min(input_words, donor.words)
+    diff = input_value ^ donor.value
+    skip_mask, skipped = donor.skip_mask, donor.skipped
+    if words < max(input_words, donor.words):  # only the words both have
+        mask = (1 << (32 * words)) - 1
+        diff &= mask
+        if words < donor.words:
+            skip_mask &= mask
+            marks = array("I")
+            marks.frombytes(skip_mask.to_bytes(4 * words, "little"))
+            skipped = words - marks.count(0)
+    counted = array("I")
+    counted.frombytes((diff | skip_mask).to_bytes(4 * words, "little"))
+    informative = words - skipped
+    return counted.count(0) / informative if informative else 0.0
+
+
 _HINT_SPLIT = re.compile(r"[^0-9A-Za-z]+")
 
 
@@ -169,6 +226,38 @@ def prescreen(package, data: bytes) -> list[float]:
     return out
 
 
+def _print_cache(package) -> dict:
+    cache = getattr(package, "_fp_cache", None)
+    if cache is None:
+        cache = {}
+        try:
+            package._fp_cache = cache  # decoded once per loaded package
+        except AttributeError:
+            pass
+    return cache
+
+
+def _donor_print(cache: dict, entry: dict[str, Any]) -> "Fingerprint":
+    key = (entry["variant_id"], entry["original_sha256"])
+    found = cache.get(key)
+    if found is None:
+        found = cache[key] = Fingerprint(_words32(base64.b64decode(entry["fp"])))
+    return found
+
+
+def prepare(package) -> None:
+    """The indexes recognition needs once per loaded package, done ahead (the
+    app runs this right after loading). The prepared fingerprints are made per
+    file size on first use instead: all of them at once take gigabytes."""
+
+    from .exact import _index
+
+    package.fingerprints()
+    _index(package)
+    _anchor_index(package)
+    _read_forms(package)
+
+
 def rank_donors(package, data: bytes, hint: str = "", profile: str | None = None,
                 min_similarity: float = DEFAULT_MIN_SIMILARITY, exclude: set[str] | None = None,
                 family_floor: dict[str, float] | None = None) -> list[dict[str, Any]]:
@@ -197,15 +286,10 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
     anywhere in the file); the second catches moved maps and inserted code."""
 
     input_fp = _words32(fingerprint(data))
+    input_value, input_words = int.from_bytes(input_fp.tobytes(), "little"), len(input_fp)
     tokens = hint_tokens(hint)
     stage1 = []
-    cache = getattr(package, "_fp_cache", None)
-    if cache is None:
-        cache = {}
-        try:
-            package._fp_cache = cache  # decoded once per loaded package
-        except AttributeError:
-            pass
+    cache = _print_cache(package)
     exclude = exclude or set()
     cross_size = []
     promising = []
@@ -226,11 +310,7 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
                                                      entry.get("project", ""))))
                 cross_size.append((min(1.0, share / expected), len(tokens & donor_tokens), entry))
             continue
-        key = (entry["variant_id"], entry["original_sha256"])
-        donor_fp = cache.get(key)
-        if donor_fp is None:
-            donor_fp = cache[key] = _words32(base64.b64decode(entry["fp"]))
-        score = similarity(input_fp, donor_fp)
+        score = fast_similarity(input_value, input_words, _donor_print(cache, entry))
         donor_tokens = hint_tokens(" ".join((entry.get("vehicle", ""), entry.get("ecu", ""), entry.get("project", ""))))
         stage1.append((score, len(tokens & donor_tokens), entry))
         if score < min_similarity and share >= PRESCREEN_SHARE:

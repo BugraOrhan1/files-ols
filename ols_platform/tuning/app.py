@@ -262,11 +262,20 @@ class TunerApp:
                     store.prune()  # old versions from earlier runs can take GBs and slow everything down
                 except OSError:
                     pass
-                self._results.put((None, self._package_loaded, store.load_active(), None))
+                package = store.load_active()
+                if package is not None:
+                    self._results.put((None, self._preparing, None, None))
+                    from .transfer import prepare
+
+                    prepare(package)  # once per version: the first file is then as quick as the next
+                self._results.put((None, self._package_loaded, package, None))
             except Exception as exc:
                 self._results.put((None, self._package_loaded, None, exc))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def _preparing(self, _result, _error) -> None:
+        self.package_var.set("Bibliotheek wordt voorbereid (eenmalig per versie)…")
 
     def _package_loaded(self, package, error) -> None:
         self._loading = False

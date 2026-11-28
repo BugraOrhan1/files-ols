@@ -6,6 +6,8 @@ were learned from training originals) are used. File names are never trusted.
 
 from __future__ import annotations
 
+import functools
+
 import collections
 import math
 import re
@@ -82,6 +84,7 @@ def _counting(token: str) -> bool:
     return token.isdigit() and (token in _DIGITS or token in _DIGITS[::-1])
 
 
+@functools.lru_cache(maxsize=1 << 20)  # asked half a million times per recognition
 def _useful(token: str) -> bool:
     """Identification tokens must look like part/software numbers: enough
     letters/digits, at least one digit, not one repeated character and not a
