@@ -8,7 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ols_platform.tuning import generate as g  # noqa: E402
-from ols_platform.tuning.compose import join, offered, parts_of  # noqa: E402
+from ols_platform.tuning.compose import groupings, join, offered, parts_of  # noqa: E402
 
 DATA = bytes(range(64))
 
@@ -81,6 +81,39 @@ class ComposeTests(unittest.TestCase):
         out = self.run_generate({"stage1+vmax": missing, "stage1": result(with_bytes({4: 9})),
                                  "vmax": result(with_bytes({20: 8}), ready=False)})
         self.assertFalse(out.integrity["ready_for_use"])
+
+    def test_groupings_try_examples_of_part_of_the_combination_first(self):
+        self.assertEqual(groupings(["stage1", "vmax"]), [["stage1", "vmax"]])
+        ways = groupings(["stage1", "pop_bang", "vmax"])
+        self.assertIn(["stage1+vmax", "pop_bang"], ways[:3])
+        self.assertEqual(ways[-1], ["stage1", "pop_bang", "vmax"])
+        self.assertNotIn(["stage1+pop_bang+vmax"], ways)
+
+    def test_example_of_stage_and_vmax_avoids_conflict_of_separate_parts(self):
+        # Seen on an Audi MG1CS011: Stage 1 and Vmax alone set the same cell differently,
+        # an example of Stage 1 + Vmax exists and Pop & Bang is elsewhere.
+        missing = g.GenerationRejected("no_reliable_donor", "geen")
+        answers = {"stage1+pop_bang+vmax": missing, "stage1+pop_bang": missing, "pop_bang+vmax": missing,
+                   "stage1+vmax": result(with_bytes({4: 9, 10: 3})), "stage1": result(with_bytes({4: 9})),
+                   "vmax": result(with_bytes({4: 8})), "pop_bang": result(with_bytes({30: 5}))}
+        out = self.run_generate(answers, "stage1+pop_bang+vmax")
+        self.assertEqual(out.output, with_bytes({4: 9, 10: 3, 30: 5}))
+        self.assertEqual(out.evidence_level, "COMBINED")
+        self.assertEqual(out.identity["parts"], ["stage1+vmax", "pop_bang"])
+
+    def test_conflict_of_separate_parts_is_still_refused_without_a_partial_example(self):
+        missing = g.GenerationRejected("no_reliable_donor", "geen")
+        answers = {"stage1+pop_bang+vmax": missing, "stage1+pop_bang": missing, "pop_bang+vmax": missing,
+                   "stage1+vmax": missing, "stage1": result(with_bytes({4: 9})),
+                   "vmax": result(with_bytes({4: 8})), "pop_bang": result(with_bytes({30: 5}))}
+        with self.assertRaises(g.GenerationRejected) as ctx:
+            self.run_generate(answers, "stage1+pop_bang+vmax")
+        self.assertEqual(ctx.exception.code, "combination_conflict")
+        answers["pop_bang"] = g.GenerationRejected("no_similar_original", "geen pop")
+        with self.assertRaises(g.GenerationRejected) as ctx:
+            self.run_generate(answers, "stage1+pop_bang+vmax")
+        self.assertEqual(ctx.exception.code, "no_reliable_donor")
+        self.assertIn("geen pop", ctx.exception.message)
 
 
 if __name__ == "__main__":

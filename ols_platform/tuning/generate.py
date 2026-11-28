@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .identity import _useful, classify_input, token_in
-from .compose import join, offered, parts_of
+from .compose import groupings, join, offered, parts_of
 from .exact import known_versions
 from .ols_versions import profile_label
 from .package import contract_for, is_named_label
@@ -716,20 +716,38 @@ def _generate(data: bytes, profile_name: str, package, contracts: dict | None = 
 
 def _compose(data: bytes, profile_name: str, parts: list[str], package, contracts: dict | None,
              earlier: GenerationRejected, options: dict[str, Any]) -> GenerationResult:
-    results = []
-    for part in parts:
-        try:
-            results.append(_generate_single(data, part, package, contracts, **options))
-        except GenerationRejected as exc:
-            raise GenerationRejected(earlier.code, f"{earlier.message} Samenstellen uit losse delen kan ook niet: "
-                                     f"{profile_label(part)}: {exc.message}") from exc
-    output, conflicts = join(data, [r.output for r in results])
-    if conflicts:
-        raise GenerationRejected(
-            "combination_conflict",
-            f"Samenstellen uit losse delen kan niet: {len(conflicts)} waarden worden door twee delen verschillend "
-            f"gezet (bijv. 0x{min(conflicts):X}). Er is geen voorbeeld van deze combinatie zelf.",
-            {"cells": conflicts[:20]})
+    made: dict[str, GenerationResult | GenerationRejected] = {}
+
+    def piece(name: str) -> GenerationResult | GenerationRejected:
+        if name not in made:
+            try:
+                made[name] = _generate_single(data, name, package, contracts, **options)
+            except GenerationRejected as exc:
+                made[name] = exc
+        return made[name]
+
+    failure: GenerationRejected | None = None
+    for way in groupings(parts):
+        pieces = [piece(name) for name in way]
+        refused = next(((n, p) for n, p in zip(way, pieces) if isinstance(p, GenerationRejected)), None)
+        if refused:
+            name, exc = refused
+            if "+" not in name:  # a separate part cannot be made: no grouping without it helps
+                failure = GenerationRejected(earlier.code, f"{earlier.message} Samenstellen uit losse delen kan "
+                                             f"ook niet: {profile_label(name)}: {exc.message}")
+            continue
+        output, conflicts = join(data, [p.output for p in pieces])
+        if not conflicts:
+            parts, results = way, pieces
+            break
+        if all("+" not in n for n in way):
+            failure = GenerationRejected(
+                "combination_conflict",
+                f"Samenstellen uit losse delen kan niet: {len(conflicts)} waarden worden door twee delen verschillend "
+                f"gezet (bijv. 0x{min(conflicts):X}). Er is geen voorbeeld van deze combinatie zelf.",
+                {"cells": conflicts[:20]})
+    else:
+        raise failure or GenerationRejected(earlier.code, earlier.message)
     notes = [f"Samengesteld uit losse delen ({', '.join(profile_label(p) for p in parts)}): er is geen voorbeeld van "
              "deze combinatie. De delen spreken elkaar niet tegen; hun samenwerking is niet bewezen. "
              "Controleer het resultaat in WinOLS."]

@@ -2,7 +2,9 @@
 
 Used only when the library holds no example of the combination itself. Every
 part is made on its own from the same input; the changes are joined when they
-do not contradict each other. Two parts that want a different value for the
+do not contradict each other. An example of part of the combination (Stage 1 +
+Vmax for Stage 1 + Pop & Bang + Vmax) is used as one piece before the separate
+parts are tried. Two parts that want a different value for the
 same 16-bit cell cannot be joined, and nothing is averaged or guessed.
 """
 
@@ -23,6 +25,31 @@ def parts_of(profile: str) -> list[str]:
     if any(part not in COMBINABLE and not part.startswith("stage") for part in parts):
         return []
     return parts if sum(part.startswith("stage") for part in parts) <= 1 else []
+
+
+def groupings(parts: list[str]) -> list[list[str]]:
+    """Ways to make a combination from smaller tunes, fewest pieces first.
+
+    A piece is itself a tune name (``stage1+vmax``) in the order of the
+    combination, so an example of part of the combination is used as one
+    piece. The last grouping is always the separate parts; the combination
+    itself is never one of them."""
+
+    def split(items: list[str]) -> list[list[list[str]]]:
+        if not items:
+            return [[]]
+        first, rest = items[0], items[1:]
+        out = []
+        for tail in split(rest):
+            out.append([[first]] + tail)
+            for i in range(len(tail)):
+                out.append(tail[:i] + [[first] + tail[i]] + tail[i + 1:])
+        return out
+
+    order = {p: i for i, p in enumerate(parts)}
+    ways = [sorted(("+".join(sorted(g, key=order.get)) for g in way), key=lambda n: order[n.split("+")[0]])
+            for way in split(list(parts)) if len(way) > 1]
+    return sorted(ways, key=len)
 
 
 def changed_cells(original: bytes, output: bytes) -> dict[int, bytes]:
