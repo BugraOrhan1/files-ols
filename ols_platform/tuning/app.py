@@ -36,11 +36,11 @@ DEFAULT_SOURCES = [
     "Default=\\\\Dell\\d\\Default",
 ]
 
-COLORS = {
-    "info": ("#eef3fb", "#1a3d7c"),
-    "ok": ("#e8f5e9", "#1b5e20"),
-    "warn": ("#fff6dd", "#7a4f00"),
-    "error": ("#fdecea", "#8b1a10"),
+COLORS = {  # background, text, strip
+    "info": ("#eff5ff", "#1e3a8a", "#3b82f6"),
+    "ok": ("#ecfdf3", "#065f46", "#10b981"),
+    "warn": ("#fffaeb", "#92400e", "#f59e0b"),
+    "error": ("#fef2f2", "#991b1b", "#ef4444"),
 }
 
 EVIDENCE_LABELS = {
@@ -93,43 +93,145 @@ def open_path(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
+PALETTE = {
+    "bg": "#f1f4f9", "card": "#ffffff", "border": "#dfe4ec", "text": "#1f2937", "muted": "#6b7280",
+    "accent": "#2563eb", "accent_hover": "#1d4ed8", "accent_press": "#1e40af", "accent_soft": "#e8effd",
+    "header": "#0f172a", "header_text": "#f8fafc", "header_muted": "#9fb0c8", "header_button": "#1e293b",
+    "header_button_hover": "#334155", "disabled": "#c7d0dd", "hover": "#e6ecf5", "button": "#f5f7fb",
+}
+FONT = "Segoe UI"
+
+
 def _style(root) -> None:
+    """A flat, light theme: dark header, white cards, one blue accent."""
+
     from tkinter import ttk
 
+    p = PALETTE
     style = ttk.Style(root)
-    if sys.platform == "win32" and "vista" in style.theme_names():
-        style.theme_use("vista")
-    elif "clam" in style.theme_names():
-        style.theme_use("clam")
-    base = ("Segoe UI", 10)
-    style.configure(".", font=base)
-    style.configure("Title.TLabel", font=("Segoe UI", 18, "bold"))
-    style.configure("Sub.TLabel", foreground="#5f6368")
-    style.configure("Muted.TLabel", foreground="#5f6368", font=("Segoe UI", 9))
-    style.configure("Big.TLabel", font=("Segoe UI", 11, "bold"))
-    style.configure("Primary.TButton", font=("Segoe UI", 11, "bold"), padding=(18, 8))
-    style.configure("Step.TLabelframe.Label", font=("Segoe UI", 11, "bold"))
-    style.configure("Treeview", rowheight=24)
-    style.configure("Horizontal.TProgressbar", background="#2e6fd8", troughcolor="#e6e8eb", thickness=14)
+    if "clam" in style.theme_names():
+        style.theme_use("clam")  # the only built-in theme that takes colours everywhere
+    root.configure(bg=p["bg"])
+    style.configure(".", font=(FONT, 10), background=p["bg"], foreground=p["text"], bordercolor=p["border"],
+                    lightcolor=p["border"], darkcolor=p["border"], troughcolor=p["hover"], focuscolor=p["accent"])
+    style.configure("TFrame", background=p["bg"])
+    style.configure("TLabel", background=p["bg"], foreground=p["text"])
+    style.configure("Title.TLabel", font=(FONT, 18, "bold"))
+    style.configure("Sub.TLabel", foreground=p["muted"])
+    style.configure("Muted.TLabel", foreground=p["muted"], font=(FONT, 9))
+    style.configure("Big.TLabel", font=(FONT, 11, "bold"))
+    # header bar
+    style.configure("Header.TFrame", background=p["header"])
+    style.configure("HeaderTitle.TLabel", background=p["header"], foreground=p["header_text"], font=(FONT, 17, "bold"))
+    style.configure("HeaderSub.TLabel", background=p["header"], foreground=p["header_muted"], font=(FONT, 9))
+    style.configure("HeaderNote.TLabel", background=p["header"], foreground="#7dd3fc", font=(FONT, 9))
+    style.configure("Header.TButton", background=p["header_button"], foreground=p["header_text"], borderwidth=0,
+                    padding=(14, 7), font=(FONT, 10))
+    style.map("Header.TButton", background=[("pressed", p["header"]), ("active", p["header_button_hover"])])
+    # cards
+    style.configure("Card.TFrame", background=p["card"], borderwidth=1, relief="solid")
+    style.configure("CardInner.TFrame", background=p["card"])
+    style.configure("Card.TLabel", background=p["card"])
+    style.configure("CardTitle.TLabel", background=p["card"], font=(FONT, 12, "bold"))
+    style.configure("CardBig.TLabel", background=p["card"], font=(FONT, 11, "bold"))
+    style.configure("CardMuted.TLabel", background=p["card"], foreground=p["muted"], font=(FONT, 9))
+    # buttons
+    style.configure("TButton", background=p["button"], foreground=p["text"], borderwidth=1, relief="flat",
+                    bordercolor=p["border"], lightcolor=p["button"], darkcolor=p["button"], padding=(14, 7),
+                    focusthickness=0)
+    style.map("TButton", background=[("disabled", p["bg"]), ("pressed", p["accent_soft"]), ("active", p["hover"])],
+              lightcolor=[("active", p["hover"])], darkcolor=[("active", p["hover"])],
+              foreground=[("disabled", p["disabled"])], bordercolor=[("active", p["accent"])])
+    style.configure("Primary.TButton", background=p["accent"], foreground="#ffffff", borderwidth=0,
+                    font=(FONT, 11, "bold"), padding=(22, 10))
+    style.map("Primary.TButton",
+              background=[("disabled", p["disabled"]), ("pressed", p["accent_press"]), ("active", p["accent_hover"])],
+              foreground=[("disabled", "#ffffff")])
+    style.configure("Link.TButton", background=p["bg"], foreground=p["accent"], borderwidth=0, padding=(8, 4))
+    style.map("Link.TButton", background=[("active", p["hover"])], foreground=[("active", p["accent_hover"])])
+    # inputs, lists, tabs
+    style.configure("TCombobox", fieldbackground=p["card"], background=p["card"], padding=(8, 6), arrowsize=14)
+    style.map("TCombobox", fieldbackground=[("readonly", p["card"]), ("disabled", p["bg"])],
+              selectbackground=[("readonly", p["card"])], selectforeground=[("readonly", p["text"])],
+              bordercolor=[("focus", p["accent"])])
+    style.configure("TEntry", fieldbackground=p["card"], padding=(6, 5))
+    style.configure("TNotebook", background=p["bg"], borderwidth=0, tabmargins=(0, 4, 0, 0))
+    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["muted"], padding=(16, 8), borderwidth=0)
+    style.map("TNotebook.Tab", background=[("selected", p["card"]), ("active", p["hover"])],
+              foreground=[("selected", p["accent"])])
+    style.configure("Treeview", rowheight=28, background=p["card"], fieldbackground=p["card"], borderwidth=0)
+    style.map("Treeview", background=[("selected", p["accent_soft"])], foreground=[("selected", p["text"])])
+    style.configure("Treeview.Heading", background=p["bg"], foreground=p["muted"], font=(FONT, 9, "bold"),
+                    relief="flat", padding=(6, 6))
+    style.configure("TLabelframe", background=p["bg"], bordercolor=p["border"])
+    style.configure("TLabelframe.Label", background=p["bg"], font=(FONT, 10, "bold"))
+    style.configure("Step.TLabelframe.Label", font=(FONT, 11, "bold"))
+    style.configure("Horizontal.TProgressbar", background=p["accent"], troughcolor=p["hover"], thickness=8,
+                    borderwidth=0)
+    style.configure("TCheckbutton", background=p["bg"])
+    style.configure("TRadiobutton", background=p["bg"])
+    style.configure("TScrollbar", background=p["bg"], troughcolor=p["bg"], borderwidth=0, arrowsize=12)
+
+
+def _card(parent, number: int, title: str, hint: str = ""):
+    """A white card with a numbered badge; returns the frame for its content."""
+
+    import tkinter as tk
+    from tkinter import ttk
+
+    card = ttk.Frame(parent, style="Card.TFrame", padding=(16, 14))
+    head = ttk.Frame(card, style="CardInner.TFrame")
+    head.pack(fill="x")
+    tk.Label(head, text=str(number), bg=PALETTE["accent"], fg="#ffffff", font=(FONT, 10, "bold"),
+             width=2, padx=2, pady=1).pack(side="left")
+    ttk.Label(head, text=title, style="CardTitle.TLabel").pack(side="left", padx=(10, 0))
+    if hint:
+        ttk.Label(head, text=hint, style="CardMuted.TLabel").pack(side="right")
+    body = ttk.Frame(card, style="CardInner.TFrame")
+    body.pack(fill="x", pady=(12, 0))
+    return card, body
 
 
 class MessagePanel:
+    """Status message: soft background, coloured strip on the left, and a
+    moving bar while something is being worked on."""
+
     def __init__(self, parent) -> None:
         import tkinter as tk
+        from tkinter import ttk
 
         self.frame = tk.Frame(parent, bd=0, highlightthickness=0)
-        self.title = tk.Label(self.frame, anchor="w", justify="left", font=("Segoe UI", 11, "bold"))
-        self.body = tk.Label(self.frame, anchor="w", justify="left", font=("Segoe UI", 10), wraplength=700)
+        self.strip = tk.Frame(self.frame, width=5, bd=0, highlightthickness=0)
+        self.strip.pack(side="left", fill="y")
+        inner = tk.Frame(self.frame, bd=0, highlightthickness=0)
+        inner.pack(side="left", fill="both", expand=True)
+        self.inner = inner
+        self.title = tk.Label(inner, anchor="w", justify="left", font=(FONT, 11, "bold"))
+        self.body = tk.Label(inner, anchor="w", justify="left", font=(FONT, 10), wraplength=700)
         self.title.pack(fill="x", padx=14, pady=(10, 0))
         self.body.pack(fill="x", padx=14, pady=(2, 10))
+        self.progress = ttk.Progressbar(inner, mode="indeterminate", style="Horizontal.TProgressbar")
+        self.busy = False
         self.text = ""
+        self.frame.bind("<Configure>", lambda e: self.body.configure(wraplength=max(300, e.width - 40)), add="+")
 
     def show(self, kind: str, title: str, body: str = "") -> None:
-        bg, fg = COLORS[kind]
-        self.frame.configure(bg=bg)
+        bg, fg, strip = COLORS[kind]
+        for widget in (self.frame, self.inner):
+            widget.configure(bg=bg)
+        self.strip.configure(bg=strip)
         self.title.configure(text=title, bg=bg, fg=fg)
         self.body.configure(text=body, bg=bg, fg=fg)
         self.text = f"{title}\n{body}"
+
+    def set_busy(self, busy: bool) -> None:
+        if busy and not self.busy:
+            self.progress.pack(fill="x", padx=14, pady=(0, 12))
+            self.progress.start(12)
+        elif not busy and self.busy:
+            self.progress.stop()
+            self.progress.pack_forget()
+        self.busy = busy
 
 
 class TunerApp:
@@ -164,72 +266,77 @@ class TunerApp:
             self._stats = read_stats(self.store.root)
 
         root.title("OLS Tuner")
-        root.geometry("780x700")
-        root.minsize(700, 640)
+        root.geometry("860x760")
+        root.minsize(720, 660)
         _style(root)
 
-        outer = ttk.Frame(root, padding=(20, 16))
+        # header bar
+        header = ttk.Frame(root, style="Header.TFrame", padding=(24, 16))
+        header.pack(fill="x")
+        left = ttk.Frame(header, style="Header.TFrame")
+        left.pack(side="left", fill="x", expand=True)
+        ttk.Label(left, text="OLS Tuner", style="HeaderTitle.TLabel").pack(anchor="w")
+        self.package_var = tk.StringVar()
+        ttk.Label(left, textvariable=self.package_var, style="HeaderSub.TLabel", wraplength=600).pack(anchor="w")
+        self.bg_var = tk.StringVar()
+        ttk.Label(left, textvariable=self.bg_var, style="HeaderNote.TLabel", wraplength=600).pack(anchor="w")
+        ttk.Button(header, text="Bibliotheek…", style="Header.TButton", command=self.open_library).pack(
+            side="right", anchor="n")
+
+        outer = ttk.Frame(root, padding=(24, 18))
         outer.pack(fill="both", expand=True)
 
-        header = ttk.Frame(outer)
-        header.pack(fill="x")
-        left = ttk.Frame(header)
-        left.pack(side="left", fill="x", expand=True)
-        ttk.Label(left, text="OLS Tuner", style="Title.TLabel").pack(anchor="w")
-        self.package_var = tk.StringVar()
-        ttk.Label(left, textvariable=self.package_var, style="Sub.TLabel", wraplength=520).pack(anchor="w")
-        self.bg_var = tk.StringVar()
-        ttk.Label(left, textvariable=self.bg_var, foreground="#1a5fb4", wraplength=520).pack(anchor="w")
-        ttk.Button(header, text="Bibliotheek…", command=self.open_library).pack(side="right", anchor="n")
-
         # Step 1
-        step1 = ttk.LabelFrame(outer, text="  1   Origineel  ", style="Step.TLabelframe", padding=12)
-        step1.pack(fill="x", pady=(16, 8))
-        self.open_button = ttk.Button(step1, text="Open origineel…", command=self.choose_original)
+        step1, body = _card(outer, 1, "Origineel", "AutoTuner-uitlezing (.bin / .ori)")
+        step1.pack(fill="x")
+        self.open_button = ttk.Button(body, text="Open origineel…", command=self.choose_original)
         self.open_button.pack(side="left")
-        info = ttk.Frame(step1)
+        info = ttk.Frame(body, style="CardInner.TFrame")
         info.pack(side="left", fill="x", expand=True, padx=14)
         self.file_var = tk.StringVar(value="Nog geen bestand gekozen")
         self.file_detail_var = tk.StringVar(value="Kies de onversleutelde uitlezing uit AutoTuner (.bin / .ori).")
-        ttk.Label(info, textvariable=self.file_var, style="Big.TLabel").pack(anchor="w")
-        ttk.Label(info, textvariable=self.file_detail_var, style="Muted.TLabel", wraplength=480).pack(anchor="w")
+        ttk.Label(info, textvariable=self.file_var, style="CardBig.TLabel").pack(anchor="w")
+        ttk.Label(info, textvariable=self.file_detail_var, style="CardMuted.TLabel", wraplength=520).pack(anchor="w")
 
         # Step 2
-        step2 = ttk.LabelFrame(outer, text="  2   Tuning  ", style="Step.TLabelframe", padding=12)
-        step2.pack(fill="x", pady=8)
+        step2, body = _card(outer, 2, "Tuning")
+        step2.pack(fill="x", pady=(12, 0))
         self.profile_var = tk.StringVar(value="")
         self.profile_map: dict[str, str] = {}
-        self.profile_box = ttk.Combobox(step2, textvariable=self.profile_var, state="readonly",
-                                        values=[], width=34)
+        self.profile_box = ttk.Combobox(body, textvariable=self.profile_var, state="readonly",
+                                        values=[], width=40, font=(FONT, 10))
         self.profile_box.pack(side="left")
         self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.check_original())
-        ttk.Label(step2, text="De lijst toont welke tunings uw database voor deze software bevat.",
-                  style="Muted.TLabel", wraplength=330).pack(side="left", padx=14)
+        ttk.Label(body, text="Alleen tunings die uw database voor deze software bevat.",
+                  style="CardMuted.TLabel", wraplength=330).pack(side="left", padx=14)
 
         # Step 3
-        step3 = ttk.LabelFrame(outer, text="  3   Getunde BIN  ", style="Step.TLabelframe", padding=12)
-        step3.pack(fill="x", pady=8)
-        self.make_button = ttk.Button(step3, text="Maak getunde BIN", style="Primary.TButton",
+        step3, body = _card(outer, 3, "Getunde BIN")
+        step3.pack(fill="x", pady=(12, 0))
+        self.make_button = ttk.Button(body, text="Maak getunde BIN", style="Primary.TButton",
                                       command=self.make_bin, state="disabled")
         self.make_button.pack(side="left")
-        ttk.Button(step3, text="Open uitvoermap", command=self.open_output).pack(side="left", padx=(12, 0))
-        self.report_button = ttk.Button(step3, text="Open rapport", command=self.open_report, state="disabled")
+        ttk.Button(body, text="Open uitvoermap", command=self.open_output).pack(side="left", padx=(12, 0))
+        self.report_button = ttk.Button(body, text="Open rapport", command=self.open_report, state="disabled")
         self.report_button.pack(side="left", padx=(8, 0))
-        self.checksum_button = ttk.Button(step3, text="Checksum vastleggen…", command=self.confirm_checksum)
+        self.checksum_button = ttk.Button(body, text="Checksum vastleggen…", command=self.confirm_checksum)
         self.current_family: str | None = None
 
-        self.message = MessagePanel(outer)
-        self.message.frame.pack(fill="x", pady=(12, 0))
-
         footer = ttk.Frame(outer)
-        footer.pack(side="bottom", fill="x")
+        footer.pack(side="bottom", fill="x", pady=(12, 0))
         ttk.Label(footer, text=f"Versie {SOFTWARE_VERSION}  ·  gegevens: {self.store.root}",
                   style="Muted.TLabel").pack(side="left")
-        ttk.Button(footer, text="Diagnose opslaan…", command=self.save_diagnostics).pack(side="right")
-        self.explain_button = ttk.Button(footer, text="Uitleg: welke referentie past?", command=self.show_explanation)
-        self.explain_button.pack(side="right", padx=8)
-        self.proposal_button = ttk.Button(footer, text="Kaartvoorstel…", command=self.make_proposal)
+        ttk.Button(footer, text="Diagnose opslaan…", style="Link.TButton", command=self.save_diagnostics).pack(
+            side="right")
+        self.explain_button = ttk.Button(footer, text="Uitleg: welke referentie past?", style="Link.TButton",
+                                         command=self.show_explanation)
+        self.explain_button.pack(side="right", padx=4)
+        self.proposal_button = ttk.Button(footer, text="Kaartvoorstel…", style="Link.TButton",
+                                          command=self.make_proposal)
         self.proposal_button.pack(side="right")
+
+        self.message = MessagePanel(outer)
+        self.message.frame.pack(fill="x", anchor="n", pady=(16, 0))
 
         self.active_id = None
         self.reload_package()
@@ -449,6 +556,7 @@ class TunerApp:
         state = "disabled" if label else "normal"
         self.open_button.configure(state=state)
         self.profile_box.configure(state="disabled" if label else "readonly")
+        self.message.set_busy(bool(label))
         if label:
             self.make_button.configure(state="disabled")
             self.message.show("info", label, "Even geduld; u kunt de app gewoon blijven gebruiken.")
@@ -730,6 +838,7 @@ class ExplainWindow:
 
         self.app, self.path, self.package, self.report = app, path, package, None
         self.win = tk.Toplevel(app.root)
+        self.win.configure(bg=PALETTE["bg"])
         self.win.title(f"Uitleg – {path.name}")
         self.win.geometry("980x620")
         bar = ttk.Frame(self.win, padding=8)
@@ -745,7 +854,8 @@ class ExplainWindow:
         ttk.Label(self.win, padding=(8, 0), style="Muted.TLabel", wraplength=940, text=(
             "Overeenkomst is een meting, geen kans. Identiteit, compatibiliteit en referentie zijn aparte "
             "bewijsstatussen; een hoge overeenkomst verhoogt ze nooit.")).pack(fill="x")
-        self.text = tk.Text(self.win, wrap="word", font=("Consolas", 9), relief="flat")
+        self.text = tk.Text(self.win, wrap="word", font=("Consolas", 9), relief="flat", background=PALETTE["card"],
+                            highlightthickness=1, highlightbackground=PALETTE["border"], padx=10, pady=8)
         self.text.pack(fill="both", expand=True, padx=8, pady=8)
         self.compute()
 
@@ -823,6 +933,7 @@ class LibraryWindow:
         tk, ttk = app.tk, app.ttk
         self.app, self.tk, self.ttk = app, tk, ttk
         self.win = tk.Toplevel(app.root)
+        self.win.configure(bg=PALETTE["bg"])
         self.win.title("OLS Tuner – Bibliotheek")
         self.win.geometry("980x640")
         self.win.minsize(820, 560)
@@ -916,7 +1027,8 @@ class LibraryWindow:
         log_frame = ttk.Frame(run)
         log_frame.pack(fill="both", expand=True, pady=(6, 0))
         self.log = tk.Text(log_frame, height=10, wrap="word", font=("Consolas", 9), relief="flat",
-                           background="#f7f7f8")
+                           background=PALETTE["card"], highlightthickness=1,
+                           highlightbackground=PALETTE["border"], padx=8, pady=6)
         scroll = ttk.Scrollbar(log_frame, command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
         self.log.pack(side="left", fill="both", expand=True)
