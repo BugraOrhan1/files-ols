@@ -688,6 +688,11 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     result = _generate(data, profile_name, package, contracts, hint=hint, min_similarity=min_similarity,
                        min_coverage=min_coverage, family_floor=family_floor)
     result.notes.insert(0, match_line(result))
+    from .checksums import note as checksum_note
+
+    checked = checksum_note(data, result.output)
+    if checked:
+        result.notes.append(checked)
     return result
 
 
