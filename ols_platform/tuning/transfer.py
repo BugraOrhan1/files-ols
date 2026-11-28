@@ -1062,6 +1062,31 @@ def with_second_opinions(data: bytes, profile: str, package, outcome: dict[str, 
         "looks_tuned": looks_tuned}
 
 
+def _other_software(donor: dict[str, Any]) -> bool:
+    """Not the same software in the same read form: similar by snippets or
+    by numbers only. Its stock values may differ from this file's."""
+
+    same_offset = donor.get("same_offset_similarity", donor["similarity"])
+    return bool(donor.get("cross_size")) or same_offset < NEARLY_IDENTICAL
+
+
+def _other_stock_values(donor: dict[str, Any], pair: dict[str, Any], profile: str, toward: int, cells: int,
+                        size: int) -> dict[str, Any]:
+    name = donor.get("vehicle") or donor.get("project") or "onbekend"
+    if donor.get("cross_size"):
+        why = (f"een andere uitleesvorm ({donor['size'] / 1048576:g} MB tegenover {size / 1048576:g} MB van dit "
+               "bestand) en alleen op gedeelde code gelijk")
+    else:
+        why = f"andere software ({donor.get('same_offset_similarity', donor['similarity']):.0%} gelijk op dezelfde plekken)"
+    return {"status": "failed", "code": "no_reliable_donor",
+            "reason": f"Geen voorbeeld van deze software. Het meest gelijkende voorbeeld ({name}, project "
+                      f"{pair.get('project_name') or donor.get('project', '')}) is {why}. In dit bestand liggen "
+                      f"{toward} van {cells} waarden al aan de kant waar '{pair.get('tuned_version_name') or profile}' "
+                      "ze heen brengt: dat zijn vrijwel zeker andere standaardwaarden, geen tuning. Overzetten zou die "
+                      "waarden verkeerd zetten, daarom is niets gemaakt. Een WinOLS-project van deze software (met "
+                      "deze tuning) in uw database lost dit op."}
+
+
 def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set[str] | None = None,
              skip: set[str] | None = None,
              family_floor: dict[str, float] | None = None,
@@ -1165,6 +1190,12 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             # (0, 0) unless one map or row on its own meets its thresholds
             cells, toward = one_map_moved(data, pair["edits"], placed)
         looked_clean = looked_clean and not cells
+        if cells and _other_software(donor):
+            # Measured against another read form or other software: stronger
+            # stock values there prove nothing about this file (seen on a
+            # 2 MB OBD read of a C 300 against 4 MB reads of a GLA 200).
+            suspect = suspect or _other_stock_values(donor, pair, profile, toward, cells, len(data))
+            continue
         if cells and clean:
             # A more similar donor saw no tune here: a suspicion, not a verdict.
             suspect = suspect or {
@@ -1203,9 +1234,11 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
         if suspect is not None and suspect["code"] == "possibly_tuned":
             return suspect  # refused either way; the suspicion is what the user should check
         donor = best["donor"]
+        alike = (f"{donor['size'] / 1048576:g} MB-uitlezing, alleen op gedeelde code gelijk" if donor.get("cross_size")
+                 else f"{donor['similarity']:.1%} gelijk")
         return {"status": "failed", "code": "transfer_incomplete",
                 "reason": f"Beste voorbeeld: {donor.get('vehicle') or donor.get('project')} "
-                          f"({donor['similarity']:.1%} gelijk). {len(best['missing'])} van "
+                          f"({alike}). {len(best['missing'])} van "
                           f"{len(best['pair']['edits'])} wijzigingen konden niet veilig worden geplaatst "
                           f"({best['coverage']:.1%} overgezet; ingesteld minimum {min_coverage:.0%}).",
                 "best": {k: best[k] for k in ("coverage",)} | {"missing": best["missing"][:20]}}
