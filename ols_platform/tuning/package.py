@@ -130,6 +130,106 @@ def _canonical(obj: Any) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
 
 
+# The manifest (1 GB) and fingerprints (2 GB) of a large library are parsed
+# and hashed in pieces. One json call on all of it holds the interpreter lock
+# for up to 7 s, and the app window, loading in another thread, then shows
+# "Not responding". The results are byte for byte the same.
+
+def _canonical_digest(obj: Any, depth: int = 2) -> str:
+    """sha256 of :func:`_canonical` ``obj``, made piece by piece."""
+
+    digest = hashlib.sha256()
+    buffer: list[str] = []
+    size = 0
+
+    def emit(text: str) -> None:
+        nonlocal size
+        buffer.append(text)
+        size += len(text)
+        if size > 1 << 20:
+            digest.update("".join(buffer).encode())
+            buffer.clear()
+            size = 0
+
+    def walk(value: Any, level: int) -> None:
+        if level and isinstance(value, list):
+            emit("[")
+            for i, item in enumerate(value):
+                if i:
+                    emit(",")
+                walk(item, level - 1)
+            emit("]")
+        elif level and isinstance(value, dict):
+            emit("{")
+            for i, key in enumerate(sorted(value)):
+                if i:
+                    emit(",")
+                emit(json.dumps(key, ensure_ascii=True) + ":")
+                walk(value[key], level - 1)
+            emit("}")
+        else:
+            emit(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True))
+
+    walk(obj, depth)
+    digest.update("".join(buffer).encode())
+    return digest.hexdigest()
+
+
+_DECODER = json.JSONDecoder()
+_SPACE = "".join(map(chr, (32, 9, 10, 13)))
+
+
+def _loads_in_pieces(raw: bytes | str, depth: int = 2) -> Any:
+    """json.loads for a large document, element by element (same result)."""
+
+    text = raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else raw
+
+    def skip(i: int) -> int:
+        while i < len(text) and text[i] in _SPACE:
+            i += 1
+        return i
+
+    def value(i: int, level: int) -> tuple[Any, int]:
+        i = skip(i)
+        if level and text.startswith("[", i):
+            out: list[Any] = []
+            i = skip(i + 1)
+            if text.startswith("]", i):
+                return out, i + 1
+            while True:
+                item, i = value(i, level - 1)
+                out.append(item)
+                i = skip(i)
+                if text.startswith("]", i):
+                    return out, i + 1
+                if not text.startswith(",", i):
+                    raise ValueError(f"JSON: komma of ] verwacht op positie {i}")
+                i += 1
+        if level and text.startswith("{", i):
+            obj: dict[str, Any] = {}
+            i = skip(i + 1)
+            if text.startswith("}", i):
+                return obj, i + 1
+            while True:
+                key, i = _DECODER.raw_decode(text, skip(i))
+                i = skip(i)
+                if not text.startswith(":", i):
+                    raise ValueError(f"JSON: dubbele punt verwacht op positie {i}")
+                obj[key], i = value(i + 1, level - 1)
+                i = skip(i)
+                if text.startswith("}", i):
+                    return obj, i + 1
+                if not text.startswith(",", i):
+                    raise ValueError(f"JSON: komma of }} verwacht op positie {i}")
+                i += 1
+        return _DECODER.raw_decode(text, i)
+
+    result, end = value(0, depth)
+    if skip(end) != len(text):
+        raise ValueError("JSON: extra gegevens na het document")
+    return result
+
+
 def variant_id_for(family_key: str, variant_key: str) -> str:
     return hashlib.sha256(f"{family_key}\n{variant_key}".encode()).hexdigest()[:12]
 
@@ -252,9 +352,9 @@ class Package:
                 with zipfile.ZipFile(self.path) as archive:
                     if "fingerprints.json" in archive.namelist():
                         raw = archive.read("fingerprints.json")
-            data = json.loads(raw)
+            data = _loads_in_pieces(raw, depth=1)
             expected = self.manifest.get("fingerprints_sha256")
-            if expected and hashlib.sha256(_canonical(data)).hexdigest() != expected:
+            if expected and _canonical_digest(data, depth=1) != expected:
                 raise ValueError("Vingerafdrukken in het modelpakket zijn beschadigd.")
             self._fingerprints = data
         return self._fingerprints
@@ -484,7 +584,7 @@ def build_package(pairs: list[TrainingPair], *, other_pairs: list[TrainingPair] 
 
 def package_content_id(manifest: dict[str, Any]) -> str:
     body = {k: v for k, v in manifest.items() if k not in ("package_id", "created_at")}
-    return hashlib.sha256(_canonical(body)).hexdigest()[:16]
+    return _canonical_digest(body, depth=2)[:16]
 
 
 def write_package(package: Package, path: Path) -> Path:
@@ -530,7 +630,7 @@ def _read_blob(package: Package, variant_id: str) -> bytes:
 def read_package(path: Path) -> Package:
     try:
         with zipfile.ZipFile(path) as archive:
-            manifest = json.loads(archive.read("manifest.json"))
+            manifest = _loads_in_pieces(archive.read("manifest.json"), depth=2)
             names = set(archive.namelist())
     except (OSError, ValueError, KeyError, zipfile.BadZipFile) as exc:
         raise ValueError(f"Geen geldig modelpakket: {path.name} ({exc})") from exc
