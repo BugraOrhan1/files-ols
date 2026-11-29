@@ -179,7 +179,36 @@ def classify_profile(name: str) -> str:
     return "+".join(parts) if parts else "other"
 
 
+# Pop & bang strength as tuners name it. Only 'hard' is offered as its own
+# choice: 143 of 10,849 pop & bang examples (without cat/EGR/DPF off) say so.
+_POP_HARD = re.compile(r"\b(hard(?!\s*-?\s*cut)|harder|loud|louder|aggressive|agressive|extreme|brutal|heavy|violent)\b")
+_POP_SOFT = re.compile(r"\b(soft|mild|light|gentle|subtle|daily|street|normal|quiet)\b")
+STRENGTH_LABELS = {"hard": "hard"}
+_POP_WORD = re.compile(r"pop|bang|burble|crackle|\bp ?& ?b\b|\bpnb\b")
+_POP_NEAR = 22
+
+
+def pop_strength(name: str) -> str | None:
+    """'hard', 'zacht' or None (not said, or both said) from a version name."""
+
+    text = (name or "").replace("_", " ").lower()
+    # only words near the pops themselves: in 'stage 2 hard + pops' hard is the stage
+    near = " ".join(text[max(0, m.start() - _POP_NEAR):m.end() + _POP_NEAR] for m in _POP_WORD.finditer(text))
+    hard, soft = bool(_POP_HARD.search(near)), bool(_POP_SOFT.search(near))
+    return "hard" if hard and not soft else "zacht" if soft and not hard else None
+
+
+def split_strength(profile: str) -> tuple[str, str | None]:
+    """``pop_bang#hard`` -> (``pop_bang``, ``hard``)."""
+
+    base, _sep, strength = profile.partition("#")
+    return base, strength or None
+
+
 def profile_label(profile: str) -> str:
+    profile, strength = split_strength(profile)
+    if strength:
+        return f"{profile_label(profile)} ({STRENGTH_LABELS.get(strength, strength)})"
     if profile in ("original", "other"):
         return {"original": "Origineel", "other": "Overig"}[profile]
     labels = []

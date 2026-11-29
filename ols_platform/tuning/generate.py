@@ -15,7 +15,7 @@ from typing import Any
 from .identity import _useful, classify_input, token_in
 from .compose import groupings, join, offered, parts_of
 from .exact import known_versions
-from .ols_versions import profile_label
+from .ols_versions import pop_strength, profile_label, split_strength
 from .package import contract_for, is_named_label
 
 
@@ -344,7 +344,27 @@ def available_profiles(data: bytes, package, hint: str = "", min_similarity: flo
         family = next((f for f in package["families"] for v in f["variants"]
                        if v["variant_id"] == donors[0]["variant_id"]), None)
     profiles.extend(offered(profiles))
+    profiles.extend(_strength_choices(package, profiles, same, donors))
     return family, variant, sorted(profiles, key=profile_sort_key)
+
+
+def _strength_choices(package, profiles: list[str], same: list[dict], donors: list[dict]) -> list[str]:
+    """'Pop & Bang (hard)' next to 'Pop & Bang' when this original, or one of
+    its similar originals, has a version a tuner named hard."""
+
+    from .transfer import strength_originals
+
+    out = []
+    for profile in profiles:
+        if "pop_bang" not in profile.split("+") or "#" in profile:
+            continue
+        if any(v["profile"] == profile and pop_strength(v["name"]) == "hard" for v in same):
+            out.append(f"{profile}#hard")
+            continue
+        allowed = strength_originals(package, profile, "hard")
+        if allowed and any(d["original_sha256"] in allowed for d in donors):
+            out.append(f"{profile}#hard")
+    return out
 
 
 def _integrity(family: dict[str, Any], contracts: dict | None) -> dict[str, Any]:
@@ -590,7 +610,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
     family, variant = _family_of(package, donor["variant_id"])
     family = _named_family(data, package, family)
     blob = package.load_variant(donor["variant_id"])
-    _check_zones(blob, data, profile_name)
+    _check_zones(blob, data, split_strength(profile_name)[0])
     how_counts: dict[str, int] = {}
     for item in outcome["placed"]:
         how_counts[item["how"]] = how_counts.get(item["how"], 0) + 1
@@ -781,6 +801,18 @@ def _generate_single(data: bytes, profile_name: str, package, contracts: dict | 
     classification = classify_input(data)
     if classification.kind != "raw_image":
         raise GenerationRejected(f"input_{classification.kind}", classification.message)
+    base, strength = split_strength(profile_name)
+    if strength:
+        # Only versions tuners named this way (e.g. 'pops hard'); the learned
+        # tune of the software variant mixes all strengths, so it is skipped.
+        own = [v for v in known_versions(data, package)
+               if v["profile"] == base and pop_strength(v["name"]) == strength]
+        if own:
+            result = _generate_known(data, base, package, contracts, own[0]["pair_id"])
+            result.profile = profile_name
+            return result
+        return _by_transfer(data, profile_name, package, contracts, hint, min_similarity, min_coverage, None,
+                            family_floor)
     known = _generate_known(data, profile_name, package, contracts)
     if known is not None:
         return known

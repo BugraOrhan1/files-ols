@@ -25,11 +25,13 @@ import re
 import struct
 from array import array
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
 from .learn import _roughness, _words
 from .maps import load_records, locate, store_root_of, uses_map_knowledge
 from .package import ANCHOR_SIZE, FP_SAMPLES, fingerprint
+from .ols_versions import pop_strength, profile_label, split_strength
 
 DEFAULT_MIN_SIMILARITY = 0.70
 CANDIDATE_FLOOR = 0.10      # below this same-offset score a donor is not even checked for shifts
@@ -788,7 +790,39 @@ def value_distance(data: bytes, edits: list[list[Any]]) -> float:
     return total / count if count else 1.0
 
 
-def _prefer_closest_values(data: bytes, profile: str, package, donors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def strength_originals(package, profile: str, strength: str) -> set[str]:
+    """Originals that have a ``profile`` version of this strength by name
+    (read once per package from the library database next to it)."""
+
+    cache = getattr(package, "_strength_cache", None)
+    if cache is None:
+        cache = {}
+        try:
+            package._strength_cache = cache
+        except AttributeError:
+            pass
+    key = (profile, strength)
+    if key not in cache:
+        import sqlite3
+
+        found: set[str] = set()
+        root = Path(package.path).parent.parent if getattr(package, "path", None) else None
+        db = root / "library.sqlite3" if root else None
+        if db is not None and db.exists():
+            connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=30)
+            try:
+                for sha, name in connection.execute(
+                        "SELECT original_sha256, tuned_version_name FROM pairs WHERE profile = ?", (profile,)):
+                    if pop_strength(name or "") == strength:
+                        found.add(sha)
+            finally:
+                connection.close()
+        cache[key] = found
+    return cache[key]
+
+
+def _prefer_closest_values(data: bytes, profile: str, package, donors: list[dict[str, Any]],
+                           strength: str | None = None) -> list[dict[str, Any]]:
     """Among donors as similar as the best one (within 0.5 %), the donor whose
     map values are closest to this file comes first: it is the best example
     to transfer from and the fairest judge of 'already tuned'."""
@@ -804,7 +838,7 @@ def _prefer_closest_values(data: bytes, profile: str, package, donors: list[dict
         return donors
     scored = []
     for donor in close:
-        pair = choose_known_pair(package.load_variant(donor["variant_id"]), profile, donor["original_sha256"])
+        pair = choose_known_pair(package.load_variant(donor["variant_id"]), profile, donor["original_sha256"], strength)
         distance = value_distance(data, pair["edits"]) if pair else 1.0
         scored.append((distance, -donor["similarity"], donor["original_sha256"], donor))
     scored.sort(key=lambda item: item[:3])
@@ -813,8 +847,10 @@ def _prefer_closest_values(data: bytes, profile: str, package, donors: list[dict
     return chosen + [d for d in donors if d["original_sha256"] not in ids]
 
 
-def choose_known_pair(blob: dict[str, Any], profile: str, original_sha: str) -> dict[str, Any] | None:
-    pairs = [p for p in blob["known_pairs"].get(profile, []) if p.get("original_sha256") == original_sha]
+def choose_known_pair(blob: dict[str, Any], profile: str, original_sha: str,
+                      strength: str | None = None) -> dict[str, Any] | None:
+    pairs = [p for p in blob["known_pairs"].get(profile, []) if p.get("original_sha256") == original_sha
+             and (strength is None or pop_strength(p.get("tuned_version_name") or "") == strength)]
     if not pairs:
         return None
     counts: dict[str, int] = {}
@@ -1095,14 +1131,23 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
     """Best transfer over the most similar donors. Returns a dict with
     ``status`` 'ok' (output, placed, donor, coverage) or 'failed' (reason)."""
 
+    profile, strength = split_strength(profile)
     donors = rank_donors(package, data, hint, profile, min_similarity, exclude, family_floor)
+    if strength:  # only donors with a version of that strength, e.g. 'pops (hard)'
+        allowed = strength_originals(package, profile, strength)
+        donors = [d for d in donors if d["original_sha256"] in allowed]
+        if not donors:
+            return {"status": "failed", "code": "no_similar_original",
+                    "reason": f"Geen vergelijkbaar origineel met een '{profile_label(f'{profile}#{strength}')}'-"
+                              "versie in de bibliotheek."}
     if skip:  # applied after the (cached) ranking: asking for another donor costs no new search
         donors = [d for d in donors if d["original_sha256"] not in skip]
     if not donors:
         return {"status": "failed", "code": "no_similar_original",
                 "reason": f"Geen vergelijkbaar origineel met '{profile}' in de bibliotheek "
                           f"(minimaal {min_similarity:.0%} gelijk)."}
-    donors = _prefer_closest_values(data, profile, package, donors)
+    donors = (_prefer_closest_values(data, profile, package, donors, strength) if strength
+              else _prefer_closest_values(data, profile, package, donors))
     maps_root = store_root_of(package)
     best = None
     suspect = None  # partial-presence finding from a donor with other software
@@ -1120,7 +1165,8 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
         if work >= budget and rank >= 2 and donor["similarity"] < NEARLY_IDENTICAL:
             continue  # over budget only nearly identical images are still worth the search
         blob = package.load_variant(donor["variant_id"])
-        pair = choose_known_pair(blob, profile, donor["original_sha256"])
+        pair = (choose_known_pair(blob, profile, donor["original_sha256"], strength) if strength
+                else choose_known_pair(blob, profile, donor["original_sha256"]))
         if pair is None or not pair["edits"]:
             continue
         work += len(pair["edits"])
