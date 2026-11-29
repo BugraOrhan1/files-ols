@@ -145,7 +145,26 @@ def _select_variant(package, data: bytes) -> tuple[dict, dict, dict]:
     )
 
 
-def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str) -> None:
+def _integrity_like(zone: dict[str, Any]) -> bool:
+    """A checksum/signature field (random bytes ending at a block boundary,
+    e.g. the last 32 bytes of a file): it differs per software and per file,
+    so matching another project's value proves no modification."""
+
+    original, tuned = bytes.fromhex(zone["original"]), bytes.fromhex(zone["tuned"])
+    size = len(tuned)
+    if not size or -zone["end"] % 0x100 > 4:
+        return False
+    if sum(a != b for a, b in zip(original, tuned)) < 0.8 * size:
+        return False
+    return min(len(set(original)), len(set(tuned))) >= 0.5 * min(size, 256)
+
+
+def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str, variant_key: str | None = None) -> None:
+    if variant_key == "ecu_only":
+        # grouped on ECU type only: different software side by side, whose
+        # stock bytes can equal another one's tuned bytes (seen: a BMW M40i
+        # MG1CS201 refused for a 'Stage 3 G-Power' end-of-file signature)
+        return
     zone_hits = sorted({
         zone["label"] for zone in blob.get("modification_zones", [])
         if zone.get("profile") != profile_name
@@ -153,6 +172,7 @@ def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str) -> None:
         and len(set(bytes.fromhex(zone["tuned"]))) >= 3
         and data[zone["start"]:zone["end"]].hex() == zone["tuned"]
         and zone["tuned"] != zone["original"]
+        and not _integrity_like(zone)
     })
     if zone_hits:
         raise GenerationRejected(
@@ -227,7 +247,8 @@ def _layout_confirmed(region: dict[str, Any], data: bytes) -> bool:
             and _context_matches(data, end, region["context_after"], region["context_after_mask"]))
 
 
-def _check_mixed_input(blob: dict[str, Any], profile: dict[str, Any], data: bytes, profile_name: str) -> None:
+def _check_mixed_input(blob: dict[str, Any], profile: dict[str, Any], data: bytes, profile_name: str,
+                       variant_key: str | None = None) -> None:
     label = profile_label(profile_name)
     tuned_hits = 0
     original_hits = 0
@@ -252,7 +273,7 @@ def _check_mixed_input(blob: dict[str, Any], profile: dict[str, Any], data: byte
             f"Dit bestand is al bewerkt: {tuned_hits} van {total} geleerde gebieden van {label} "
             "bevatten al de gewijzigde waarden. Open het originele bestand.",
         )
-    _check_zones(blob, data, profile_name)
+    _check_zones(blob, data, profile_name, variant_key)
     if tuned_hits:
         raise GenerationRejected(
             "partially_tuned",
@@ -430,7 +451,7 @@ def _generate_known(data: bytes, profile_name: str, package, contracts: dict | N
     family, variant = _family_of(package, chosen["variant_id"])
     family = _named_family(data, package, family)
     blob = package.load_variant(chosen["variant_id"])
-    _check_zones(blob, data, profile_name)
+    _check_zones(blob, data, profile_name, variant["variant_key"])
     output = bytearray(data)
     changes = []
     for edit in chosen["pair"]["edits"]:
@@ -473,7 +494,7 @@ def _generate_exact(data: bytes, profile_name: str, package, contracts: dict | N
         )
     input_sha = hashlib.sha256(data).hexdigest()
     pair = _known_pair(known, data, input_sha, profile_name)  # raises already_tuned first
-    _check_zones(blob, data, profile_name)
+    _check_zones(blob, data, profile_name, variant["variant_key"])
     if pair is not None:
         output = bytearray(data)
         changes = []
@@ -506,7 +527,7 @@ def _generate_exact(data: bytes, profile_name: str, package, contracts: dict | N
         )
     if profile is None or not profile["regions"]:
         raise GenerationRejected("empty_profile", "Het profiel bevat geen geleerde wijzigingen.")
-    _check_mixed_input(blob, profile, data, profile_name)
+    _check_mixed_input(blob, profile, data, profile_name, variant["variant_key"])
     settings = package["settings"]
     output = bytearray(data)
     changes = []
@@ -610,7 +631,10 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
     family, variant = _family_of(package, donor["variant_id"])
     family = _named_family(data, package, family)
     blob = package.load_variant(donor["variant_id"])
-    _check_zones(blob, data, split_strength(profile_name)[0])
+    from .transfer import _other_software
+
+    if not _other_software(donor):  # another software's tuned bytes can be this file's stock bytes
+        _check_zones(blob, data, split_strength(profile_name)[0], variant["variant_key"])
     how_counts: dict[str, int] = {}
     for item in outcome["placed"]:
         how_counts[item["how"]] = how_counts.get(item["how"], 0) + 1
