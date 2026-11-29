@@ -44,6 +44,16 @@ class AppTests(unittest.TestCase):
         gc.collect()
         self.tmp.cleanup()
 
+    def test_checksum_of_any_file_can_be_checked_before_writing(self):
+        from ols_platform.tuning.app import read_mode
+
+        unknown = self.root_dir / "x_Bench_NR.bin"
+        unknown.write_bytes(bytes(range(256)) * 64)
+        self.assertEqual(read_mode(unknown), "bench")
+        self.app.verify_checksum_file(unknown)
+        self.assertIn("niet te controleren", self.app.status_text)
+        self.assertIn("WinOLS", self.app.status_text)
+
     def test_window_keeps_working_while_the_library_disk_stalls(self):
         # 28-11-2026: the USB disk stalled and the app showed "Not responding" for hours.
         import threading

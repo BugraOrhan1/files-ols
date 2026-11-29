@@ -173,6 +173,28 @@ def _style(root) -> None:
     style.configure("TScrollbar", background=p["bg"], troughcolor=p["bg"], borderwidth=0, arrowsize=12)
 
 
+def read_mode(path: Path | None) -> str | None:
+    """'bench', 'boot' or 'obd' from an AutoTuner file name (e.g. ..._Bench_NR.bin, ..._OBD_VR.bin)."""
+
+    import re
+
+    name = path.name.lower() if path is not None else ""
+    if re.search(r"(^|[^a-z])(boot|bootmode|bsl|bdm)([^a-z]|$)", name):
+        return "boot"
+    if re.search(r"(^|[^a-z])bench([^a-z]|$)", name):
+        return "bench"
+    if re.search(r"(^|[^a-z])obd([^a-z]|$)", name):
+        return "obd"
+    return None
+
+
+BACKUP_CHECKSUM_NOTE = (
+    "LET OP – {mode}-uitlezing: AutoTuner zegt zelf dat je bij gewijzigde gegevens uit een bench/boot-backup de "
+    "checksum eerst moet corrigeren voor het schrijven. Corrigeer de getunede BIN in WinOLS (checksummodule) en "
+    "controleer hem daarna met 'Checksum controleren…' voordat je schrijft. Zo voorkom je een ECU die niet meer "
+    "start.")
+
+
 def _card(parent, number: int, title: str, hint: str = ""):
     """A white card with a numbered badge; returns the frame for its content."""
 
@@ -319,6 +341,8 @@ class TunerApp:
         ttk.Button(body, text="Open uitvoermap", command=self.open_output).pack(side="left", padx=(12, 0))
         self.report_button = ttk.Button(body, text="Open rapport", command=self.open_report, state="disabled")
         self.report_button.pack(side="left", padx=(8, 0))
+        ttk.Button(body, text="Checksum controleren…", command=self.verify_checksum_file).pack(
+            side="right")
         self.checksum_button = ttk.Button(body, text="Checksum vastleggen…", command=self.confirm_checksum)
         self.current_family: str | None = None
 
@@ -680,6 +704,9 @@ class TunerApp:
         practice = family_line(self._stats, result.family_key)
         if practice:
             lines.append(practice)
+        mode = read_mode(self.original)
+        if mode in ("bench", "boot"):
+            lines.insert(0, BACKUP_CHECKSUM_NOTE.format(mode=mode.capitalize()))
         if not result.integrity["ready_for_use"]:
             lines.append("De app past geen checksum aan. Klik op 'Checksum vastleggen…' als AutoTuner de "
                          "checksum voor deze ECU bij het schrijven corrigeert; daarna kunt u de BIN maken.")
@@ -748,13 +775,56 @@ class TunerApp:
         self.log.info("Opgeslagen: %s (sha256 %s)", final, result.output_sha256[:16])
         self.last_output = final
         self.report_button.configure(state="normal")
-        self.message.show(
-            "ok", f"Opgeslagen: {final.name}",
-            f"Map: {final.parent}\n"
-            f"Gecontroleerd: opnieuw ingelezen, 0 wijzigingen buiten de toegestane gebieden.\n"
-            f"Resterende stap: {result.integrity['remaining_step']}\n"
-            f"Rapport: {report.name}")
+        from .checksums import verify_text
+
+        mode = read_mode(self.original)
+        kind, checked = verify_text(result.output)
+        steps = [f"Map: {final.parent}",
+                 "Gecontroleerd: opnieuw ingelezen, 0 wijzigingen buiten de toegestane gebieden.",
+                 f"Checksum van dit bestand: {checked}",
+                 f"Resterende stap: {result.integrity['remaining_step']}"]
+        if mode in ("bench", "boot"):
+            steps.insert(0, BACKUP_CHECKSUM_NOTE.format(mode=mode.capitalize()))
+        steps.append(f"Rapport: {report.name}")
+        self.message.show("warn" if kind == "error" or mode in ("bench", "boot") else "ok",
+                          f"Opgeslagen: {final.name}", "\n".join(steps))
         return final
+
+    def verify_checksum_file(self, path: Path | None = None) -> None:
+        """Check the checksums of any BIN (e.g. after WinOLS corrected it) before it is written."""
+
+        if path is None:
+            from tkinter import TclError, filedialog
+
+            start = self.last_output.parent if self.last_output is not None else Path.home() / "Downloads"
+            try:
+                with quiet_native_faults():
+                    chosen = filedialog.askopenfilename(
+                        title="Welke BIN wilt u controleren voor het schrijven?", parent=self.root,
+                        initialdir=str(start) if start.is_dir() else str(Path.home()),
+                        filetypes=[("BIN-bestanden", "*.bin *.ori *.BIN *.ORI"), ("Alle bestanden", "*.*")])
+            except TclError:
+                return
+            if not chosen:
+                return
+            path = Path(chosen)
+
+        def work():
+            from .checksums import verify_text
+
+            return verify_text(path.read_bytes())
+
+        def done(result, error) -> None:
+            if error is not None:
+                self.message.show("error", "Checksum niet gecontroleerd", str(error))
+                return
+            kind, text = result
+            self.log.info("Checksumcontrole %s: %s", path.name, kind)
+            titles = {"ok": f"Checksum klopt – {path.name}", "warn": f"Checksum niet te controleren – {path.name}",
+                      "error": f"Checksum klopt NIET – {path.name}"}
+            self.message.show(kind, titles[kind], text)
+
+        self._run("Checksum wordt gecontroleerd…", work, done)
 
     def close(self) -> None:
         self._closed = True
@@ -771,11 +841,18 @@ class TunerApp:
         if not self.current_family:
             return
         ecu = self.current_family.rsplit("|", 1)[0]
+        mode = read_mode(self.original)
+        backup = ("\n\nDit is een " + mode + "-uitlezing. AutoTuner zegt zelf dat je bij gewijzigde gegevens uit een "
+                  "bench/boot-backup de checksum eerst moet corrigeren. Bevestig hier alleen als u dat doet (WinOLS-"
+                  "checksummodule) of zeker weet dat AutoTuner het voor deze ECU doet.") \
+            if mode in ("bench", "boot") else ""
         if not messagebox.askyesno(
                 "Checksum vastleggen",
-                f"Corrigeert AutoTuner de checksum voor ECU {ecu} bij het schrijven?\n\n"
+                f"Wordt de checksum voor ECU {ecu} gecorrigeerd voordat het bestand in de ECU komt (door AutoTuner "
+                "bij het schrijven, of door u in WinOLS)?\n\n"
                 "De app past zelf geen checksum aan. Bevestig alleen als u dit voor deze ECU zeker weet; "
-                "een BIN met een onjuiste checksum kan de ECU laten weigeren te starten.",
+                "een BIN met een onjuiste checksum kan de ECU laten weigeren te starten. Met 'Checksum "
+                "controleren…' kunt u het bestand voor het schrijven nakijken (ME7 en MED17/EDC17)." + backup,
                 parent=self.root):
             return
         self.store.set_contract(self.current_family, "FLASH_TOOL_CORRECTS_ON_WRITE",
