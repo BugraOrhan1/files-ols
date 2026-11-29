@@ -1460,18 +1460,48 @@ class LibraryWindow:
             connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
             try:
                 files = dict(connection.execute("SELECT source, COUNT(*) FROM files GROUP BY source").fetchall())
-                totals = source_totals(connection)  # runs off the window thread (library window loader)
             finally:
                 connection.close()
         except sqlite3.Error as exc:
             return f"Scanstatus niet leesbaar: {exc}"
-        self._totals = {src: (files.get(src, 0), *totals.get(src, (0, 0))) for src in set(files) | set(totals)}
-        parts = [f"{src}: {files.get(src, 0)} gescand, {total} voorbeelden"
-                 + (f" ({total - own} ook in een andere map)" if total > own else "")
-                 for src, (_n, total, own) in sorted(self._totals.items())]
-        status = read_status(self.app.store.root)
-        prefix = "Scan loopt nog. " if status["running"] else ""
+        self._files = files
+        return self._scan_line({src: (n, None, None) for src, n in files.items()})
+
+    def _scan_line(self, counts: dict) -> str:
+        """'Gescand per map – Database 3: 87529 gescand, 55878 voorbeelden (...)'; examples once counted."""
+
+        parts = [f"{src}: {n} gescand" + ("" if total is None else f", {total} voorbeelden"
+                                          + (f" ({total - own} ook in een andere map)" if total > own else ""))
+                 for src, (n, total, own) in sorted(counts.items())]
+        prefix = "Scan loopt nog. " if read_status(self.app.store.root)["running"] else ""
         return prefix + ("Gescand per map – " + "  ·  ".join(parts) if parts else "Nog niets gescand.")
+
+    def _count_examples(self) -> dict:
+        """Examples per folder; slow on a busy library disk (a minute or more), so it runs after the overview."""
+
+        import sqlite3
+
+        db = self.app.store.root / "library.sqlite3"
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=60)
+        try:
+            totals = source_totals(connection)
+        finally:
+            connection.close()
+        files = getattr(self, "_files", {})
+        return {src: (files.get(src, 0), *totals.get(src, (0, 0))) for src in set(files) | set(totals)}
+
+    def _fill_totals(self, counts: dict) -> None:
+        stats = self.app.settings.data.setdefault("source_stats", {})
+        changed = False
+        for src, (found, total, own) in counts.items():
+            if src in stats and stats[src] != "niet bereikbaar" and found:
+                line = source_line(found, total, own)
+                changed |= stats[src] != line
+                stats[src] = line
+        if changed:
+            self.refresh_sources()
+        lines = self.scan_var.get().split("\n", 1)
+        self.scan_var.set(self._scan_line(counts) + ("\n" + lines[1] if len(lines) > 1 else ""))
 
     def refresh_overview(self) -> None:
         self.refresh()
@@ -1480,15 +1510,9 @@ class LibraryWindow:
         if "error" in data:
             self.summary_var.set(f"Overzicht kon niet worden geladen: {data['error']}")
             return
-        stats = self.app.settings.data.setdefault("source_stats", {})
-        changed = False
-        for src, (found, total, own) in getattr(self, "_totals", {}).items():
-            if src in stats and stats[src] != "niet bereikbaar" and found:
-                line = source_line(found, total, own)
-                changed |= stats[src] != line
-                stats[src] = line
-        if changed:
-            self.refresh_sources()
+        if "totals" in data:
+            self._fill_totals(data["totals"])
+            return
         self._fill_overview(data)
         self._fill_packages(data)
 
@@ -1799,6 +1823,11 @@ class LibraryWindow:
                 self._ui_queue.put(data)
             except Exception as exc:
                 self._ui_queue.put({"error": str(exc)})
+                return
+            try:
+                self._ui_queue.put({"totals": self._count_examples()})
+            except Exception:  # the counts per folder are extra; the overview is already shown
+                pass
 
         threading.Thread(target=work, daemon=True).start()
 
