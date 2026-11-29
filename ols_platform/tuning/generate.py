@@ -732,8 +732,21 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     result = _generate(data, profile_name, package, contracts, hint=hint, min_similarity=min_similarity,
                        min_coverage=min_coverage, family_floor=family_floor)
     result.notes.insert(0, match_line(result))
-    from .checksums import note as checksum_note
+    from . import checksums
+    from .checksums import correct, correction_note, note as checksum_note
 
+    fixed, report = correct(data, result.output) if checksums.CORRECTION_ENABLED else (result.output, {"fixed": 0})
+    if report["fixed"]:
+        # The rewritten sum fields are allowed changes of their own; the export
+        # check still refuses every other byte outside the tune.
+        result.output = fixed
+        result.output_sha256 = hashlib.sha256(fixed).hexdigest()
+        result.allowed_ranges = sorted({tuple(r) for r in result.allowed_ranges} | set(report["fields"]))
+        result.integrity = dict(result.integrity, checksum_correction={
+            "by": "OLS Tuner", "kind": "MULTIPOINT", "fields": [list(f) for f in report["fields"]],
+            "remaining": [[a["start"], a["end"]] for a in report["remaining"]]})
+        result.notes.append(correction_note(report))
+        return result
     checked = checksum_note(data, result.output)
     if checked:
         result.notes.append(checked)
