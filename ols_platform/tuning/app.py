@@ -270,14 +270,15 @@ class MessagePanel:
         import tkinter as tk
         from tkinter import ttk
 
-        self.frame = tk.Frame(parent, bd=0, highlightthickness=0)
-        self.strip = tk.Frame(self.frame, width=5, bd=0, highlightthickness=0)
+        bg = PALETTE["bg"]  # blends in until the first message is shown
+        self.frame = tk.Frame(parent, bd=0, highlightthickness=0, bg=bg)
+        self.strip = tk.Frame(self.frame, width=5, bd=0, highlightthickness=0, bg=bg)
         self.strip.pack(side="left", fill="y")
-        inner = tk.Frame(self.frame, bd=0, highlightthickness=0)
+        inner = tk.Frame(self.frame, bd=0, highlightthickness=0, bg=bg)
         inner.pack(side="left", fill="both", expand=True)
         self.inner = inner
-        self.title = tk.Label(inner, anchor="w", justify="left", font=(FONT, 11, "bold"))
-        self.body = tk.Label(inner, anchor="w", justify="left", font=(FONT, 10), wraplength=700)
+        self.title = tk.Label(inner, anchor="w", justify="left", font=(FONT, 11, "bold"), bg=bg)
+        self.body = tk.Label(inner, anchor="w", justify="left", font=(FONT, 10), wraplength=700, bg=bg)
         self.title.pack(fill="x", padx=14, pady=(10, 0))
         self.body.pack(fill="x", padx=14, pady=(2, 10))
         self.progress = ttk.Progressbar(inner, mode="indeterminate", style="Horizontal.TProgressbar")
