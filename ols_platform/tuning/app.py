@@ -221,6 +221,13 @@ def _sunset_stripe(parent, height: int = 4):
     return canvas
 
 
+def versions_avoid(result) -> set[str]:
+    """What a next version must not reuse: this version's source and tune, and its size as a limit."""
+
+    identity = result.identity
+    return {identity["source"], f"tune:{identity['tune_sha256']}", f"bytes:{identity['changed_bytes']}"}
+
+
 def read_mode(path: Path | None) -> str | None:
     """'bench', 'boot' or 'obd' from an AutoTuner file name (e.g. ..._Bench_NR.bin, ..._OBD_VR.bin)."""
 
@@ -755,7 +762,7 @@ class TunerApp:
                 self._show_error(error, f"Tuning {profile}")
                 return
             self._versions[(result.input_sha256, profile)] = {
-                "avoid": {result.identity["source"], f"tune:{result.identity['tune_sha256']}"}, "count": 1}
+                "avoid": versions_avoid(result), "count": 1}
             self.version = 1
             self._show_result(result)
 
@@ -770,7 +777,7 @@ class TunerApp:
         profile = self._profile_key()
         key = (self.result.input_sha256, profile)
         record = self._versions.setdefault(key, {
-            "avoid": {self.result.identity["source"], f"tune:{self.result.identity['tune_sha256']}"}, "count": 1})
+            "avoid": versions_avoid(self.result), "count": 1})
         avoid = frozenset(record["avoid"])
         previous = self.result
         path, package, options, store = self.original, self.package, self._transfer_options(), self.store
@@ -790,7 +797,7 @@ class TunerApp:
                     return
                 self._show_error(error, f"Tuning {profile} versie {number}")
                 return
-            record["avoid"] |= {result.identity["source"], f"tune:{result.identity['tune_sha256']}"}
+            record["avoid"] |= versions_avoid(result)
             record["count"] = number
             self.version = number
             result.notes.insert(1, f"VERSIE {number}: een andere echte tune uit de bibliotheek dan "

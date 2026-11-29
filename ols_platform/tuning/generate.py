@@ -730,7 +730,16 @@ def match_line(result: GenerationResult) -> str:
 
 
 NEW_VERSION_TRIES = 8  # examples tried for a new version whose tune turns out byte-identical to an earlier one
+# A new version may change at most this many times the bytes of the largest earlier version (plus a
+# margin): on hidden pops tunes, larger "pops" examples carried a whole stage tune or something else
+# (e.g. 'StageX+Crackles' with 4400 changed bytes against 1097 for version 1).
+NEW_VERSION_GROWTH = 3
+NEW_VERSION_MARGIN = 64
 FINAL_CODES = ("already_tuned", "partially_tuned", "possibly_tuned", "other_modification_present")
+
+
+def _changed_bytes(data: bytes, output: bytes) -> int:
+    return sum(1 for a, b in zip(data, output) if a != b) + abs(len(data) - len(output))
 
 
 def source_of(result: GenerationResult) -> str:
@@ -755,9 +764,13 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
 
     ``avoid`` asks for a new version: the sources (see :func:`source_of`) and
     tunes ('tune:<sha256>') of earlier versions are not used again, so the
-    result is another real tune from the library, or a refusal."""
+    result is another real tune from the library, or a refusal. With
+    'bytes:<n>' (changed bytes of an earlier version) a new version that
+    changes far more than that is passed over as well."""
 
     avoid = frozenset(avoid or ())
+    sizes = [int(a.split(":", 1)[1]) for a in avoid if a.startswith("bytes:")]
+    limit = NEW_VERSION_GROWTH * max(sizes) + NEW_VERSION_MARGIN if sizes else None
     for _ in range(NEW_VERSION_TRIES):
         try:
             result = _generate(data, profile_name, package, contracts, hint=hint, min_similarity=min_similarity,
@@ -767,20 +780,23 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
                 raise GenerationRejected(
                     "no_other_version",
                     f"Geen andere versie van {profile_label(profile_name)} voor dit bestand: elk bruikbaar voorbeeld "
-                    "in de bibliotheek is al voor een eerdere versie gebruikt of geeft dezelfde tune. "
+                    "in de bibliotheek is al voor een eerdere versie gebruikt, geeft dezelfde tune of verandert "
+                    "veel meer dan de eerdere versie (mogelijk met een stage-tune erin). "
                     "Meer projecten van deze software in de bibliotheek geven meer versies.", exc.details) from exc
             raise
         tune = f"tune:{hashlib.sha256(result.output).hexdigest()}"
-        if not avoid or tune not in avoid:
+        changed = _changed_bytes(data, result.output)
+        if not avoid or (tune not in avoid and (limit is None or changed <= limit)):
             break
-        avoid = avoid | {source_of(result)}  # the same tune from another example: try the next one
+        # the same tune, or far more changes, from another example: try the next one
+        avoid = avoid | {source_of(result)}
     else:
         raise GenerationRejected(
             "no_other_version",
             f"Geen andere versie van {profile_label(profile_name)} voor dit bestand: de volgende voorbeelden geven "
-            "precies dezelfde tune als een eerdere versie.")
+            "precies dezelfde tune als een eerdere versie of veranderen veel meer (mogelijk met een stage-tune erin).")
     result.identity = dict(result.identity, source=source_of(result),
-                           tune_sha256=hashlib.sha256(result.output).hexdigest())
+                           tune_sha256=hashlib.sha256(result.output).hexdigest(), changed_bytes=changed)
     result.notes.insert(0, match_line(result))
     from . import checksums
     from .checksums import correct, correction_note, note as checksum_note

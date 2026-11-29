@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tuning_transfer import with_other_sw  # noqa: E402
 from tuning_fixtures import make_pair, make_stage1  # noqa: E402
 
-from ols_platform.tuning.generate import GenerationRejected, generate, source_of  # noqa: E402
+from ols_platform.tuning.generate import GenerationRejected, generate  # noqa: E402
 from ols_platform.tuning.package import PackageStore, build_package  # noqa: E402
 
 
@@ -36,7 +36,9 @@ def pair_of(base, original: bytes, tuned: bytes, seed: int):
 
 
 def avoid_of(*results) -> set[str]:
-    return {x for r in results for x in (source_of(r), f"tune:{hashlib.sha256(r.output).hexdigest()}")}
+    from ols_platform.tuning.app import versions_avoid
+
+    return {x for r in results for x in versions_avoid(r)}
 
 
 class NewVersionTests(unittest.TestCase):
@@ -77,6 +79,20 @@ class NewVersionTests(unittest.TestCase):
         first = generate(data, "stage1", package, {})
         with self.assertRaises(GenerationRejected) as ctx:
             generate(data, "stage1", package, {}, avoid=avoid_of(first))
+        self.assertEqual(ctx.exception.code, "no_other_version")
+
+    def test_a_version_that_changes_far_more_is_passed_over(self):
+        # 'StageX+Crackles' as a second pop & bang: a whole stage tune inside it
+        small = bytearray(self.pair.original)
+        for i in range(0x4000, 0x4008, 2):
+            struct.pack_into("<H", small, i, struct.unpack_from("<H", small, i)[0] + 40)
+        first = pair_of(self.pair, self.pair.original, bytes(small), 53)
+        package = build_package([first, self.pair])  # self.pair: full stage 1, far more bytes
+        used = {f"pair:{first.pair_id}", f"tune:{hashlib.sha256(first.tuned).hexdigest()}"}
+        changed = sum(1 for a, b in zip(first.original, first.tuned) if a != b)
+        self.assertEqual(generate(self.pair.original, "stage1", package, {}, avoid=used).output, self.pair.tuned)
+        with self.assertRaises(GenerationRejected) as ctx:
+            generate(self.pair.original, "stage1", package, {}, avoid=used | {f"bytes:{changed}"})
         self.assertEqual(ctx.exception.code, "no_other_version")
 
     def test_a_new_version_never_tunes_an_already_tuned_file(self):
