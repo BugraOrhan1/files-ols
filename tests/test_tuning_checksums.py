@@ -1,8 +1,9 @@
-"""Multipoint checksum check (ME7-style), check only."""
+"""Checksum check (ME7 multipoint, MED17/EDC17) and the ME7 correction flow."""
 
 import struct
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,51 +36,6 @@ class ChecksumTests(unittest.TestCase):
         self.assertIn("1 van 3", c.note(original, bytes(tuned)))
         self.assertIn("corrigeert dit niet", c.note(original, bytes(tuned)))
         self.assertIn("kloppen ze nog", c.note(original, original))
-
-    def test_broken_multipoint_sums_are_recomputed_and_only_those_bytes_change(self):
-        original = bytes(image_with_table())
-        tuned = bytearray(original)
-        tuned[0x2100] ^= 0x10
-        tuned[0x3200] ^= 0x01
-        fixed, report = c.correct(original, bytes(tuned))
-        self.assertEqual(report["fixed"], 2)
-        self.assertEqual(report["remaining"], [])
-        self.assertEqual(report["fields"], [(0x8018, 0x8020), (0x8028, 0x8030)])
-        self.assertTrue(all(a["ok"] for a in c.areas(fixed)))
-        changed = [i for i in range(len(fixed)) if fixed[i] != original[i]]
-        allowed = {0x2100, 0x3200} | set(range(0x8018, 0x8020)) | set(range(0x8028, 0x8030))
-        self.assertTrue(set(changed) <= allowed)
-        self.assertIn("2 ME7-multipointchecksums", c.correction_note(report))
-        # an untouched file is left exactly as it is
-        same, report = c.correct(original, original)
-        self.assertEqual((same, report["fixed"]), (original, 0))
-        self.assertEqual(c.correction_note(report), "")
-
-    def test_record_inside_another_range_is_settled_in_passes(self):
-        # the table at 0x8000 lies inside the third range: its own sums change that range's sum
-        original = image_with_table(blocks=((0x1000, 0x1FFF), (0x2000, 0x2FFF), (0x7000, 0x8FFF)))
-        for _ in range(4):  # settle the original the same way
-            for n, (start, end) in enumerate(((0x1000, 0x1FFF), (0x2000, 0x2FFF), (0x7000, 0x8FFF))):
-                total = c.word_sum(bytes(original), start, end)
-                struct.pack_into("<II", original, 0x8000 + 16 * n + 8, total, total ^ 0xFFFFFFFF)
-        original = bytes(original)
-        self.assertTrue(all(a["ok"] for a in c.areas(original)))
-        tuned = bytearray(original)
-        tuned[0x1100] ^= 0x22
-        fixed, report = c.correct(original, bytes(tuned))
-        self.assertTrue(all(a["ok"] for a in c.areas(fixed)))
-        self.assertEqual(report["remaining"], [])
-
-    def test_a_record_whose_range_the_tune_rewrote_is_left_alone(self):
-        original = bytes(image_with_table())
-        tuned = bytearray(original)
-        struct.pack_into("<I", tuned, 0x8004, 0x800000 + 0x2FF0)  # end address of record 0 changed
-        tuned[0x1100] ^= 1
-        fixed, report = c.correct(original, bytes(tuned))
-        self.assertEqual(fixed[0x8008:0x8010], original[0x8008:0x8010])
-        self.assertEqual(len(report["remaining"]), 1)
-        self.assertEqual(report["fixed"], 0)  # record 0 was skipped; the other two were not broken
-        self.assertEqual(c.correction_note(report), "")
 
     def test_medc17_areas_are_never_written(self):
         img = bytearray(0x3000)
@@ -142,62 +98,64 @@ class ChecksumTests(unittest.TestCase):
 
 class CorrectionFlowTests(unittest.TestCase):
     """A tune whose donor was not checksum-corrected: the app recomputes the
-    multipoint sums, and the export accepts exactly those extra bytes."""
+    whole ME7 set, and the export accepts exactly those extra bytes."""
 
     def test_generated_tune_is_corrected_and_export_passes(self):
-        import dataclasses
         import hashlib
         import json
         import tempfile
 
-        from tuning_fixtures import make_pair, make_stage1
+        from test_tuning_me7_checksums import synthetic_me7
 
+        from ols_platform.tuning import me7_checksums as me7
         from ols_platform.tuning.export import export_result
         from ols_platform.tuning.generate import generate
+        from ols_platform.tuning.identity import learn_identity
+        from ols_platform.tuning.learn import TrainingPair
         from ols_platform.tuning.package import build_package
 
-        blocks = ((0x4000, 0x4FFF), (0x5000, 0x5FFF), (0x6000, 0x6FFF))
+        meta = {"ecu_type": "ME7.5", "hw_number": "0261208230", "sw_number": "1037368072", "make": "Test",
+                "model": "Synth"}
+        texts = {0x100: b"ME7.5", 0x140: meta["hw_number"].encode(), 0x180: meta["sw_number"].encode()}
 
-        def with_table(seed, scale=1.0):
-            pair = make_pair(seed, scale=scale)
-            img = bytearray(pair.original)
-            for n, (start, end) in enumerate(blocks):
-                total = c.word_sum(bytes(img), start, end)
-                struct.pack_into("<IIII", img, 0x8000 + 16 * n, 0x800000 + start, 0x800000 + end, total,
-                                 total ^ 0xFFFFFFFF)
-            original = bytes(img)
-            tuned = make_stage1(original)  # the donor's sums were left wrong
-            record = dict(pair.record, original_sha256=hashlib.sha256(original).hexdigest(),
-                          tuned_sha256=hashlib.sha256(tuned).hexdigest())
-            return dataclasses.replace(pair, original=original, tuned=tuned, record=record,
-                                       pair_id=hashlib.sha256(original + tuned).hexdigest()[:16])
+        def pair(seed):
+            original = synthetic_me7(seed, texts)
+            tuned = bytearray(original)
+            for k in range(0x24000, 0x24080, 2):  # a map in the main data block, sums left wrong
+                struct.pack_into("<H", tuned, k, (struct.unpack_from("<H", tuned, k)[0] * 9 // 8) & 0xFFFF)
+            tuned = bytes(tuned)
+            o, t = hashlib.sha256(original).hexdigest(), hashlib.sha256(tuned).hexdigest()
+            return TrainingPair(
+                pair_id=hashlib.sha256((o + t).encode()).hexdigest()[:16], family_key="ME7.5|524288",
+                variant_key=f"hw_number={meta['hw_number']}|sw_number={meta['sw_number']}",
+                identity=learn_identity(meta, original), original=original, tuned=tuned, profile="stage1",
+                record={"project_sha256": f"proj{seed}", "project_name": f"synth-{seed}.ols",
+                        "original_sha256": o, "tuned_sha256": t, "checksum_state": "NOT_CORRECTED_IN_REFERENCE",
+                        "ecu_type": "ME7.5", "tuned_version_name": "Stage 1"})
 
-        pair = with_table(1)
-        package = build_package([pair, with_table(2, scale=0.95)])
-        self.assertTrue(c.compare(pair.original, pair.tuned)["broken"])
-        ready = {"SYNECU-77|65536": {"contract": "FLASH_TOOL_CORRECTS_ON_WRITE", "evidence": "test"}}
-        self.assertFalse(c.CORRECTION_ENABLED)  # off until the whole ME7 set is done
-        self.assertEqual(generate(pair.original, "stage1", package, ready).output, pair.tuned)
-        from unittest import mock
-
-        with mock.patch.object(c, "CORRECTION_ENABLED", True):
-            result = generate(pair.original, "stage1", package, ready)
+        first = pair(1)
+        package = build_package([first, pair(2)])
+        self.assertFalse(me7.check(first.tuned)["ok"])
+        ready = {"ME7.5|524288": {"contract": "FLASH_TOOL_CORRECTS_ON_WRITE", "evidence": "test"}}
+        result = generate(first.original, "stage1", package, ready)
         self.assertEqual(result.evidence_level, "KNOWN_PAIR")
-        self.assertTrue(all(a["ok"] for a in c.areas(result.output)))
+        self.assertTrue(me7.check(result.output)["ok"])
         self.assertTrue(any("Checksum gecorrigeerd door de app" in n for n in result.notes))
-        self.assertEqual(len(result.integrity["checksum_correction"]["fields"]), 3)
+        self.assertEqual(result.integrity["checksum_correction"]["kind"], "ME7")
         self.assertEqual(result.output_sha256, hashlib.sha256(result.output).hexdigest())
+        with mock.patch.object(c, "CORRECTION_ENABLED", False):
+            self.assertEqual(generate(first.original, "stage1", package, ready).output, first.tuned)
         with tempfile.TemporaryDirectory() as tmp:
             source = Path(tmp) / "origineel.bin"
-            source.write_bytes(pair.original)
+            source.write_bytes(first.original)
             final, report = export_result(result, source, Path(tmp) / "uit", "tune.bin", package)
             written = final.read_bytes()
             self.assertEqual(written, result.output)
             data = json.loads(report.read_text(encoding="utf-8"))
             self.assertTrue(data["verification"]["passed"])
-            self.assertEqual(data["integrity"]["checksum_correction"]["kind"], "MULTIPOINT")
-            outside_tune = [i for i in range(len(written)) if written[i] != pair.tuned[i]]
-            self.assertTrue(outside_tune and all(0x8008 <= i < 0x8030 for i in outside_tune))
+            fields = result.integrity["checksum_correction"]["fields"]
+            outside_tune = [i for i in range(len(written)) if written[i] != first.tuned[i]]
+            self.assertTrue(outside_tune and all(any(a <= i < b for a, b in fields) for i in outside_tune))
 
 
 def _crc_word(register):

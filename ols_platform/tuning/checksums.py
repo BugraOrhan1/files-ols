@@ -1,5 +1,5 @@
 """Checksum check for Bosch ECUs whose checksums can be found without
-knowing the software, and correction of the ME7 multipoint sums.
+knowing the software, and correction of the full ME7 checksum set.
 
 Why: a tuned file is written by the flash tool. AutoTuner's own help says
 that modified data from a bench/boot backup must have its checksum corrected
@@ -24,8 +24,8 @@ little-endian dwords). Layout as documented by the MIT-licensed
 medc17-checksum-tool (C. Howell). Measured: 14 of 14 areas on EDC17C46
 originals verify.
 
-``correct`` rewrites only the multipoint sums (measured against tunes the
-WinOLS checksum module corrected). MED17/EDC17 areas are only checked: in
+``correct`` rewrites the full ME7 set (me7_checksums, measured against tunes
+the WinOLS checksum module corrected). MED17/EDC17 areas are only checked: in
 real files the main areas end in a 140-byte block that changes with the data
 of other blocks too (a signature), which only the flash tool can handle.
 
@@ -215,66 +215,60 @@ def verify_text(image: bytes) -> tuple[str, str]:
                      "AutoTuner) en controleer opnieuw.")
 
 
-# ----- correction (ME7 multipoint only) -----------------------------------------
+# ----- correction (the full ME7 set) ----------------------------------------------
 
-MAX_PASSES = 8
-# Off until the whole ME7 set (main CRCs, byte sum, main program sum, background
-# sums) is corrected too: measured on 295 WinOLS-corrected ME7 tunes, the
-# multipoint sums are reproduced in 287, but nearly all also needed the others.
-CORRECTION_ENABLED = False
+# Measured on the library's 8,309 ME7 pairs: of the tunes the WinOLS checksum
+# module corrected and whose layout is recognised, 304 are reproduced byte for
+# byte; in the 3 others the WinOLS file itself does not verify (the app's does).
+# Files whose layout is not recognised (ME7.6.x, ME7.8, ME7.9.x, other sizes)
+# are never written, only checked.
+CORRECTION_ENABLED = True
 
 
 def correct(original: bytes, output: bytes) -> tuple[bytes, dict[str, Any]]:
-    """Recompute the ME7 multipoint sums that the tune broke.
+    """Recompute every ME7 checksum the tune broke (me7_checksums).
 
-    Only records that verify in the original and whose start/end words the
-    tune left alone are rewritten (sum and inverse, 8 bytes each). A record
-    can lie inside another record's range, so this repeats until nothing
-    changes. MED17/EDC17 areas are never written: their main areas end in a
-    signature block that only the flash tool can handle.
+    Nothing is written unless the original verifies completely, the tune kept
+    the checksum layout and everything verifies afterwards. MED17/EDC17 areas
+    are never written: their main areas end in a signature block that only the
+    flash tool can handle.
 
-    Returns the image and a report: ``fields`` [(start, end)) of the bytes
-    written, ``fixed`` records, ``remaining`` areas still wrong afterwards."""
+    Report: ``fields`` [(start, end)) written, ``fixed`` count, ``names``,
+    ``me7`` (the file is a recognised ME7), ``refused`` (why nothing was done
+    although the tune broke a checksum), ``remaining`` areas still wrong."""
 
-    report: dict[str, Any] = {"fields": [], "fixed": 0, "remaining": [], "records": 0}
-    records = [r for r in multipoint_records(original) if word_sum(original, r[1], r[2]) == r[3]]
-    if len(records) < 2 or len(original) != len(output):
+    from . import me7_checksums as me7
+
+    report: dict[str, Any] = {"fields": [], "fixed": 0, "names": [], "me7": False, "refused": "",
+                              "remaining": [], "checked": 0}
+    try:
+        me7.layout(original)
+        report["me7"] = True
+    except me7.Unsupported:
         report["remaining"] = (compare(original, output) or {}).get("broken", [])
         return output, report
-    image = bytearray(output)
-    usable = [r for r in records if image[r[0]:r[0] + 8] == original[r[0]:r[0] + 8]]
-    report["records"] = len(records)
-    touched = set()
-    for _ in range(MAX_PASSES):
-        changed = False
-        for at, start, end, _stored in usable:
-            total = word_sum(image, start, end)
-            new = struct.pack("<II", total, total ^ 0xFFFFFFFF)
-            if image[at + 8:at + 16] != new:
-                image[at + 8:at + 16] = new
-                touched.add(at)
-                changed = True
-        if not changed:
-            break
-    out = bytes(image)
-    fields = [(at + 8, at + 16) for at in sorted(touched) if out[at + 8:at + 16] != original[at + 8:at + 16]]
-    report["fields"] = fields
-    report["fixed"] = len(fields)
-    report["remaining"] = (compare(original, out) or {}).get("broken", [])
-    return out, report
+    fixed, result = me7.correct(original, output)
+    if not result["ok"]:
+        report["refused"] = result["reason"]
+        report["remaining"] = (compare(original, output) or {}).get("broken", [])
+        return output, report
+    report.update(fields=result["fields"], fixed=result["fixed"], names=result["names"],
+                  checked=result.get("checked", 0), rsa=result.get("rsa", False))
+    report["remaining"] = (compare(original, fixed) or {}).get("broken", [])
+    return fixed, report
 
 
 def correction_note(report: dict[str, Any]) -> str:
-    if not report.get("fixed"):
-        return ""
-    text = (f"Checksum gecorrigeerd door de app: {report['fixed']} ME7-multipointchecksums opnieuw berekend "
-            f"(van {report['records']}). ")
-    if report["remaining"]:
-        where = ", ".join(f"0x{a['start']:X}-0x{a['end']:X}" for a in report["remaining"][:4])
-        return text + (f"Daarna kloppen er nog {len(report['remaining'])} gebieden niet (bijv. {where}): laat "
-                       "AutoTuner of WinOLS de checksum corrigeren.")
-    return text + ("Alle herkende checksumgebieden kloppen nu. ME7 heeft ook checksums die de app niet kent; laat "
-                   "AutoTuner bij het schrijven de checksum controleren en corrigeren.")
+    if report.get("fixed"):
+        kinds = sorted(set(report["names"]))
+        return (f"Checksum gecorrigeerd door de app (volledige ME7-set): {report['fixed']} checksumvelden opnieuw "
+                f"berekend ({', '.join(kinds)}). Daarna kloppen alle {report['checked']} ME7-checksums"
+                + (" en de RSA-handtekening" if report.get("rsa") else "") + ". Laat AutoTuner bij het schrijven "
+                "de checksum toch nog controleren.")
+    if report.get("refused"):
+        return (f"Checksum NIET gecorrigeerd door de app: {report['refused']}. Laat de checksum corrigeren "
+                "(WinOLS-checksummodule of AutoTuner) en controleer het bestand opnieuw voor het schrijven.")
+    return ""
 
 
 def note(original: bytes, output: bytes) -> str:

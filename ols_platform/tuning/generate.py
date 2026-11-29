@@ -737,16 +737,19 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
 
     fixed, report = correct(data, result.output) if checksums.CORRECTION_ENABLED else (result.output, {"fixed": 0})
     if report["fixed"]:
-        # The rewritten sum fields are allowed changes of their own; the export
-        # check still refuses every other byte outside the tune.
+        # The rewritten checksum fields are allowed changes of their own; the
+        # export check still refuses every other byte outside the tune.
         result.output = fixed
         result.output_sha256 = hashlib.sha256(fixed).hexdigest()
         result.allowed_ranges = sorted({tuple(r) for r in result.allowed_ranges} | set(report["fields"]))
         result.integrity = dict(result.integrity, checksum_correction={
-            "by": "OLS Tuner", "kind": "MULTIPOINT", "fields": [list(f) for f in report["fields"]],
+            "by": "OLS Tuner", "kind": "ME7", "fields": [list(f) for f in report["fields"]],
+            "names": sorted(set(report["names"])),
             "remaining": [[a["start"], a["end"]] for a in report["remaining"]]})
         result.notes.append(correction_note(report))
         return result
+    if report.get("refused"):
+        result.notes.append(correction_note(report))
     checked = checksum_note(data, result.output)
     if checked:
         result.notes.append(checked)

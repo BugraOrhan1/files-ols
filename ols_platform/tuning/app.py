@@ -731,8 +731,13 @@ class TunerApp:
                 result.notes.append(named)  # also in the report
                 lines.append(named)
         if not result.integrity["ready_for_use"]:
-            lines.append("De app past geen checksum aan. Klik op 'Checksum vastleggen…' als AutoTuner de "
-                         "checksum voor deze ECU bij het schrijven corrigeert; daarna kunt u de BIN maken.")
+            if "checksum_correction" in result.integrity:
+                lines.append("De app heeft de ME7-checksums zelf gecorrigeerd en gecontroleerd. Klik op 'Checksum "
+                             "vastleggen…' als u dat zo wilt schrijven (AutoTuner controleert bij het schrijven); "
+                             "daarna kunt u de BIN maken.")
+            else:
+                lines.append("De app past geen checksum aan. Klik op 'Checksum vastleggen…' als AutoTuner de "
+                             "checksum voor deze ECU bij het schrijven corrigeert; daarna kunt u de BIN maken.")
             self.message.show("warn", "Herkend – checksum nog niet vastgelegd", "\n".join(lines))
             self.checksum_button.pack(side="left", padx=(8, 0))
             return
