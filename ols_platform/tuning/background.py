@@ -163,7 +163,7 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
     and start over."""
 
     from .__main__ import _reader, _sources
-    from .library import Library
+    from .library import Library, source_line
     from .package import PackageStore
 
     current = read_status(root)
@@ -266,8 +266,9 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
                     if st["status"].startswith("unavailable"):
                         status.say(f"{key}: niet bereikbaar (wat eerder geleerd is blijft bewaard)")
                     else:
-                        status.say(f"{key}: {st['found']} projecten, {st.get('total_pairs', st['confirmed_pairs'])} "
-                                   f"voorbeelden ({st['new_pairs']} nieuw)")
+                        total = st.get("total_pairs", st["confirmed_pairs"])
+                        status.say(f"{key}: {source_line(st['found'], total, st.get('own_pairs', total))} "
+                                   f"({st['new_pairs']} nieuw)")
             maps_reader = settings.get("py_ols_maps") or settings.get("py_ols")
             if maps_reader and not stop.is_set():
                 from .maps import learn_maps

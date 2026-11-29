@@ -80,6 +80,31 @@ _IMPORT_LINE = re.compile(rb"Importiert aus Datei:\r\n([^\r\n]{1,400})")
 PAIR_FORMAT = 2
 
 
+def source_totals(db: sqlite3.Connection) -> dict[str, tuple[int, int]]:
+    """Per source folder: (examples found in it, examples first found in it).
+
+    A pair is stored once, under the folder where it was found first. A folder
+    holding copies of projects from another folder therefore has few pairs of
+    its own while all of its examples are in the library."""
+
+    found = dict(db.execute(
+        "SELECT f.source, COUNT(DISTINCT j.value) FROM files f, json_each(f.pair_ids) j "
+        "WHERE f.pair_ids != '[]' GROUP BY f.source").fetchall())
+    own = dict(db.execute("SELECT source, COUNT(*) FROM pairs GROUP BY source").fetchall())
+    return {key: (max(found.get(key, 0), own.get(key, 0)), own.get(key, 0)) for key in set(found) | set(own)}
+
+
+def source_line(found: int, total: int, own: int, retry: int = 0) -> str:
+    """'87529 projecten, 55878 voorbeelden (55876 ook in een andere map)'."""
+
+    line = f"{found} projecten, {total} voorbeelden"
+    if total > own:
+        line += f" ({total - own} ook in een andere map)"
+    if retry:
+        line += f", {retry} opnieuw proberen"
+    return line
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -726,9 +751,10 @@ class Library:
         finally:
             if pool is not None:
                 pool.shutdown(wait=True)
-        totals = dict(self.db.execute("SELECT source,COUNT(*) FROM pairs GROUP BY source").fetchall())
+        totals = source_totals(self.db)
         for key, stats in per_source.items():
-            stats["total_pairs"] = totals.get(key, 0)  # everything learned from this source, not just this run
+            # everything learned from this source, not just this run; also examples first found in another folder
+            stats["total_pairs"], stats["own_pairs"] = totals.get(key, (0, 0))
         summary = {"sources": per_source, "resources": meter.summary(), "workers": workers}
         self.db.execute("UPDATE runs SET finished_at=?,status=?,stats=? WHERE id=?",
                         (_now(), "interrupted" if stopped() else "finished", json.dumps(summary), run_id))

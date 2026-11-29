@@ -27,6 +27,7 @@ from .practice import family_line, read_stats, summary_line
 from .generate import GenerationRejected, GenerationResult, available_profiles, generate
 from .ols_versions import profile_label
 from .package import PackageStore, contract_for, write_package
+from .library import source_line, source_totals
 
 DEFAULT_SOURCES = [
     "Database 1=\\\\Dell\\d\\Database 1",
@@ -1414,9 +1415,9 @@ class LibraryWindow:
                 if status.get("sources"):
                     stats = self.app.settings.data.setdefault("source_stats", {})
                     for key, st in status["sources"].items():
-                        stats[key] = "niet bereikbaar" if st["status"].startswith("unavailable") else (
-                            f"{st['found']} projecten, {st.get('total_pairs', st['confirmed_pairs'])} voorbeelden"
-                            + (f", {st['retry_pending']} opnieuw proberen" if st["retry_pending"] else ""))
+                        total = st.get("total_pairs", st["confirmed_pairs"])
+                        stats[key] = "niet bereikbaar" if st["status"].startswith("unavailable") else source_line(
+                            st["found"], total, st.get("own_pairs", total), st["retry_pending"])
                     self.app.settings.save()
                 if not running:
                     self.refresh()
@@ -1459,12 +1460,15 @@ class LibraryWindow:
             connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=5)
             try:
                 files = dict(connection.execute("SELECT source, COUNT(*) FROM files GROUP BY source").fetchall())
-                pairs = dict(connection.execute("SELECT source, COUNT(*) FROM pairs GROUP BY source").fetchall())
+                totals = source_totals(connection)  # runs off the window thread (library window loader)
             finally:
                 connection.close()
         except sqlite3.Error as exc:
             return f"Scanstatus niet leesbaar: {exc}"
-        parts = [f"{src}: {files.get(src, 0)} gescand, {pairs.get(src, 0)} voorbeelden" for src in sorted(set(files) | set(pairs))]
+        self._totals = {src: (files.get(src, 0), *totals.get(src, (0, 0))) for src in set(files) | set(totals)}
+        parts = [f"{src}: {files.get(src, 0)} gescand, {total} voorbeelden"
+                 + (f" ({total - own} ook in een andere map)" if total > own else "")
+                 for src, (_n, total, own) in sorted(self._totals.items())]
         status = read_status(self.app.store.root)
         prefix = "Scan loopt nog. " if status["running"] else ""
         return prefix + ("Gescand per map – " + "  ·  ".join(parts) if parts else "Nog niets gescand.")
@@ -1476,6 +1480,15 @@ class LibraryWindow:
         if "error" in data:
             self.summary_var.set(f"Overzicht kon niet worden geladen: {data['error']}")
             return
+        stats = self.app.settings.data.setdefault("source_stats", {})
+        changed = False
+        for src, (found, total, own) in getattr(self, "_totals", {}).items():
+            if src in stats and stats[src] != "niet bereikbaar" and found:
+                line = source_line(found, total, own)
+                changed |= stats[src] != line
+                stats[src] = line
+        if changed:
+            self.refresh_sources()
         self._fill_overview(data)
         self._fill_packages(data)
 
