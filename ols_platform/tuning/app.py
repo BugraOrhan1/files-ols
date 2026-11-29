@@ -284,6 +284,7 @@ class TunerApp:
                                inline=synchronous)
         self._stats: dict = {}
         self._stats_at = float("-inf")
+        self._damos: list = []  # map names from A2L damos, indexed in the background
         if synchronous:
             self._stats = read_stats(self.store.root)
 
@@ -394,6 +395,12 @@ class TunerApp:
                 except OSError:
                     pass
                 package = store.load_active()
+                try:
+                    from .damos import build_index
+
+                    self._damos = build_index(self.damos_folders(), store.root)
+                except Exception:  # damos are optional: never stop the library from loading
+                    self._damos = []
                 if package is not None:
                     self._results.put((None, self._preparing, None, None))
                     from .transfer import prepare
@@ -404,6 +411,14 @@ class TunerApp:
                 self._results.put((None, self._package_loaded, None, exc))
 
         threading.Thread(target=work, daemon=True).start()
+
+    def damos_folders(self) -> list[Path]:
+        """Folders with damos (A2L): the setting, else the library's own 'damos' folder and D:\\bnu_damos."""
+
+        chosen = self.settings.data.get("damos_dirs")
+        if chosen:
+            return [Path(x) for x in chosen]
+        return [self.store.root / "damos", Path("D:/bnu_damos")]
 
     def _preparing(self, _result, _error) -> None:
         self.package_var.set("Bibliotheek wordt voorbereid (eenmalig per versie)…")
@@ -707,6 +722,14 @@ class TunerApp:
         mode = read_mode(self.original)
         if mode in ("bench", "boot"):
             lines.insert(0, BACKUP_CHECKSUM_NOTE.format(mode=mode.capitalize()))
+        if self._damos and self.original is not None:
+            from .damos import note as damos_note
+
+            named = damos_note(self.original.read_bytes(), [(c["start"], c["end"]) for c in result.changes],
+                               self._damos)
+            if named and named not in result.notes:
+                result.notes.append(named)  # also in the report
+                lines.append(named)
         if not result.integrity["ready_for_use"]:
             lines.append("De app past geen checksum aan. Klik op 'Checksum vastleggen…' als AutoTuner de "
                          "checksum voor deze ECU bij het schrijven corrigeert; daarna kunt u de BIN maken.")
