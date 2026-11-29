@@ -392,6 +392,12 @@ class TunerApp:
         ttk.Button(body, text="Open uitvoermap", command=self.open_output).pack(side="left", padx=(12, 0))
         self.report_button = ttk.Button(body, text="Open rapport", command=self.open_report, state="disabled")
         self.report_button.pack(side="left", padx=(8, 0))
+        # werkt de tune niet op de auto: een andere echte tune uit de bibliotheek (versie 2, 3, ...)
+        self.new_version_button = ttk.Button(body, text="Nieuwe versie", command=self.new_version,
+                                             state="disabled")
+        self.new_version_button.pack(side="left", padx=(8, 0))
+        self.version = 1
+        self._versions: dict[tuple[str, str], dict] = {}  # (bestand, tuning) -> wat eerdere versies gebruikten
         ttk.Button(body, text="Checksum controleren…", command=self.verify_checksum_file).pack(
             side="right")
         self.checksum_button = ttk.Button(body, text="Checksum vastleggen…", command=self.confirm_checksum)
@@ -678,6 +684,7 @@ class TunerApp:
 
         self.result = None
         self.make_button.configure(state="disabled")
+        self.new_version_button.configure(state="disabled")
         self.checksum_button.pack_forget()
         if self.original is None:
             return
@@ -728,6 +735,7 @@ class TunerApp:
 
         self.result = None
         self.make_button.configure(state="disabled")
+        self.new_version_button.configure(state="disabled")
         self.checksum_button.pack_forget()
         if self.original is None:
             return
@@ -746,9 +754,51 @@ class TunerApp:
             if error is not None:
                 self._show_error(error, f"Tuning {profile}")
                 return
+            self._versions[(result.input_sha256, profile)] = {
+                "avoid": {result.identity["source"], f"tune:{result.identity['tune_sha256']}"}, "count": 1}
+            self.version = 1
             self._show_result(result)
 
         self._run(f"{profile_label(profile)} wordt voorbereid…", work, done)
+
+    def new_version(self) -> None:
+        """Another real tune for the same file and tuning, from an example no
+        earlier version used (when version 1 does not work on the car)."""
+
+        if self.result is None or self.original is None or self.package is None:
+            return
+        profile = self._profile_key()
+        key = (self.result.input_sha256, profile)
+        record = self._versions.setdefault(key, {
+            "avoid": {self.result.identity["source"], f"tune:{self.result.identity['tune_sha256']}"}, "count": 1})
+        avoid = frozenset(record["avoid"])
+        previous = self.result
+        path, package, options, store = self.original, self.package, self._transfer_options(), self.store
+        number = record["count"] + 1
+        self.new_version_button.configure(state="disabled")
+
+        def work():
+            return generate(path.read_bytes(), profile, package, store.contracts(), avoid=avoid, **options)
+
+        def done(result, error) -> None:
+            if error is not None:
+                if isinstance(error, GenerationRejected) and error.code == "no_other_version":
+                    self.log.info("Geen versie %d voor %s: %s", number, profile, error.message)
+                    self._show_result(previous)
+                    self.message.show("warn", f"Geen versie {number}",
+                                      f"{error.message}\nVersie {record['count']} blijft gekozen.")
+                    return
+                self._show_error(error, f"Tuning {profile} versie {number}")
+                return
+            record["avoid"] |= {result.identity["source"], f"tune:{result.identity['tune_sha256']}"}
+            record["count"] = number
+            self.version = number
+            result.notes.insert(1, f"VERSIE {number}: een andere echte tune uit de bibliotheek dan "
+                                   f"versie 1{'' if number == 2 else f' t/m {number - 1}'} (ander voorbeeld, andere "
+                                   "bytes). Niet verzonnen; controleer hem zoals altijd voor het flashen.")
+            self._show_result(result)
+
+        self._run(f"Versie {number} van {profile_label(profile)} wordt gezocht…", work, done)
 
     def _show_result(self, result) -> None:
         self.result = result
@@ -790,13 +840,16 @@ class TunerApp:
                              "checksum voor deze ECU bij het schrijven corrigeert; daarna kunt u de BIN maken.")
             self.message.show("warn", "Herkend – checksum nog niet vastgelegd", "\n".join(lines))
             self.checksum_button.pack(side="left", padx=(8, 0))
+            self.new_version_button.configure(state="normal")
             return
         self.checksum_button.pack_forget()
         self.make_button.configure(state="normal")
+        self.new_version_button.configure(state="normal")
+        label = f"Versie {self.version} – " if self.version > 1 else ""
         if result.evidence_level == "DONOR_TRANSFER":
-            self.message.show("ok", "Overgezet – klaar om te maken", "\n".join(lines))
+            self.message.show("ok", f"{label}Overgezet – klaar om te maken", "\n".join(lines))
         else:
-            self.message.show("ok", "Herkend – klaar om te maken", "\n".join(lines))
+            self.message.show("ok", f"{label}Herkend – klaar om te maken", "\n".join(lines))
 
     def make_proposal(self) -> None:
         """Review list for software without an example (never a flash file)."""
@@ -830,7 +883,8 @@ class TunerApp:
         result = self.result
         output_dir = Path(self.settings.data["output_dir"])
         tag = "".join(ch if ch.isalnum() else "-" for ch in profile_label(result.profile)).strip("-")
-        name = f"{self.original.stem}_{tag}_{result.output_sha256[:8]}.bin".replace("--", "-")
+        version = f"_v{self.version}" if self.version > 1 else ""
+        name = f"{self.original.stem}_{tag}{version}_{result.output_sha256[:8]}.bin".replace("--", "-")
         if ask_path:
             from tkinter import filedialog
 

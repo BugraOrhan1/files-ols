@@ -606,12 +606,18 @@ def _family_of(package, variant_id: str) -> tuple[dict, dict]:
 
 def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None, hint: str,
                  min_similarity: float | None, min_coverage: float | None,
-                 earlier: GenerationRejected | None, family_floor: dict[str, float] | None = None) -> GenerationResult:
+                 earlier: GenerationRejected | None, family_floor: dict[str, float] | None = None,
+                 avoid: frozenset[str] = frozenset()) -> GenerationResult:
     from .transfer import DEFAULT_MIN_COVERAGE, DEFAULT_MIN_SIMILARITY, transfer, with_second_opinions
 
+    # a new version never uses an example of an earlier version, nor this file's own project
+    skip = {a.split(":", 1)[1] for a in avoid if a.startswith("orig:")}
+    if avoid:
+        skip.add(hashlib.sha256(data).hexdigest())
     outcome = transfer(data, profile_name, package, hint=hint, family_floor=family_floor,
                        min_similarity=min_similarity or DEFAULT_MIN_SIMILARITY,
-                       min_coverage=DEFAULT_MIN_COVERAGE if min_coverage is None else min_coverage)
+                       min_coverage=DEFAULT_MIN_COVERAGE if min_coverage is None else min_coverage,
+                       skip=skip or None)
     if outcome["status"] != "ok":
         if outcome["code"] == "possibly_tuned" and earlier is not None and earlier.code in (
                 "cell_out_of_range", "layout_mismatch", "patch_region_mismatch"):
@@ -626,7 +632,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         raise GenerationRejected(code, prefix + "Overzetten: " + outcome["reason"], outcome)
     outcome, opinion = with_second_opinions(
         data, profile_name, package, outcome, hint=hint, family_floor=family_floor,
-        min_similarity=min_similarity or DEFAULT_MIN_SIMILARITY)
+        min_similarity=min_similarity or DEFAULT_MIN_SIMILARITY, skip=skip)
     donor = outcome["donor"]
     family, variant = _family_of(package, donor["variant_id"])
     family = _named_family(data, package, family)
@@ -701,6 +707,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         changes=changes, allowed_ranges=[(c["start"], c["end"]) for c in changes],
         identity={"family": family["ecu_type"], "variant": variant["variant_key"],
                   "donor_project": donor.get("project"), "donor_vehicle": donor.get("vehicle"),
+                  "donor_original": donor["original_sha256"],
                   "similarity": round(donor["similarity"], 4), "coverage": round(outcome["coverage"], 4)},
         evidence_level="DONOR_TRANSFER", integrity=_integrity(family, contracts), notes=notes,
     )
@@ -722,15 +729,58 @@ def match_line(result: GenerationResult) -> str:
     return "GELEERD, GEEN EXACTE MATCH: tune uit geleerde regels voor deze software; controleer voor het flashen."
 
 
+NEW_VERSION_TRIES = 8  # examples tried for a new version whose tune turns out byte-identical to an earlier one
+FINAL_CODES = ("already_tuned", "partially_tuned", "possibly_tuned", "other_modification_present")
+
+
+def source_of(result: GenerationResult) -> str:
+    """What a tune was made from: one known version, one example original, or
+    the learned tune of a software variant. A new version avoids these."""
+
+    identity = result.identity
+    if identity.get("known_pair"):
+        return f"pair:{identity['known_pair']}"
+    if identity.get("donor_original"):
+        return f"orig:{identity['donor_original']}"
+    return f"variant:{result.variant_key}|{result.profile}"
+
+
 def generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
              hint: str = "", min_similarity: float | None = None,
-             min_coverage: float | None = None, family_floor: dict[str, float] | None = None) -> GenerationResult:
+             min_coverage: float | None = None, family_floor: dict[str, float] | None = None,
+             avoid: set[str] | frozenset[str] | None = None) -> GenerationResult:
     """The tune itself when the library has it; a combination without an
     example is joined from its separate tunes. The first note always says
-    whether it is an exact match."""
+    whether it is an exact match.
 
-    result = _generate(data, profile_name, package, contracts, hint=hint, min_similarity=min_similarity,
-                       min_coverage=min_coverage, family_floor=family_floor)
+    ``avoid`` asks for a new version: the sources (see :func:`source_of`) and
+    tunes ('tune:<sha256>') of earlier versions are not used again, so the
+    result is another real tune from the library, or a refusal."""
+
+    avoid = frozenset(avoid or ())
+    for _ in range(NEW_VERSION_TRIES):
+        try:
+            result = _generate(data, profile_name, package, contracts, hint=hint, min_similarity=min_similarity,
+                               min_coverage=min_coverage, family_floor=family_floor, avoid=avoid)
+        except GenerationRejected as exc:
+            if avoid and exc.code not in FINAL_CODES and not exc.code.startswith("input_"):
+                raise GenerationRejected(
+                    "no_other_version",
+                    f"Geen andere versie van {profile_label(profile_name)} voor dit bestand: elk bruikbaar voorbeeld "
+                    "in de bibliotheek is al voor een eerdere versie gebruikt of geeft dezelfde tune. "
+                    "Meer projecten van deze software in de bibliotheek geven meer versies.", exc.details) from exc
+            raise
+        tune = f"tune:{hashlib.sha256(result.output).hexdigest()}"
+        if not avoid or tune not in avoid:
+            break
+        avoid = avoid | {source_of(result)}  # the same tune from another example: try the next one
+    else:
+        raise GenerationRejected(
+            "no_other_version",
+            f"Geen andere versie van {profile_label(profile_name)} voor dit bestand: de volgende voorbeelden geven "
+            "precies dezelfde tune als een eerdere versie.")
+    result.identity = dict(result.identity, source=source_of(result),
+                           tune_sha256=hashlib.sha256(result.output).hexdigest())
     result.notes.insert(0, match_line(result))
     from . import checksums
     from .checksums import correct, correction_note, note as checksum_note
@@ -758,11 +808,14 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
 
 def _generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
               hint: str = "", min_similarity: float | None = None,
-              min_coverage: float | None = None, family_floor: dict[str, float] | None = None) -> GenerationResult:
+              min_coverage: float | None = None, family_floor: dict[str, float] | None = None,
+              avoid: frozenset[str] = frozenset()) -> GenerationResult:
 
     options = {"hint": hint, "min_similarity": min_similarity, "min_coverage": min_coverage,
-               "family_floor": family_floor}
+               "family_floor": family_floor, "avoid": avoid}
     profile_name, _at, pair_id = profile_name.partition("@")
+    if pair_id and f"pair:{pair_id}" in avoid:
+        pair_id = ""  # a new version of a chosen version: look further like any other new version
     if pair_id:
         result = _generate_known(data, profile_name, package, contracts, pair_id)
         if result is None:
@@ -835,8 +888,10 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
 def _generate_single(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
                      hint: str = "", min_similarity: float | None = None,
                      min_coverage: float | None = None,
-                     family_floor: dict[str, float] | None = None) -> GenerationResult:
-    """Exact software variant first; otherwise transfer from the most similar original."""
+                     family_floor: dict[str, float] | None = None,
+                     avoid: frozenset[str] = frozenset()) -> GenerationResult:
+    """Exact software variant first; otherwise transfer from the most similar original.
+    Sources in ``avoid`` (earlier versions) are passed over."""
 
     classification = classify_input(data)
     if classification.kind != "raw_image":
@@ -846,18 +901,27 @@ def _generate_single(data: bytes, profile_name: str, package, contracts: dict | 
         # Only versions tuners named this way (e.g. 'pops hard'); the learned
         # tune of the software variant mixes all strengths, so it is skipped.
         own = [v for v in known_versions(data, package)
-               if v["profile"] == base and pop_strength(v["name"]) == strength]
+               if v["profile"] == base and pop_strength(v["name"]) == strength
+               and f"pair:{v['pair_id']}" not in avoid]
         if own:
             result = _generate_known(data, base, package, contracts, own[0]["pair_id"])
             result.profile = profile_name
             return result
         return _by_transfer(data, profile_name, package, contracts, hint, min_similarity, min_coverage, None,
-                            family_floor)
-    known = _generate_known(data, profile_name, package, contracts)
-    if known is not None:
-        return known
+                            family_floor, avoid)
+    if avoid:  # a new version: the next known version of this original, if any
+        for version in known_versions(data, package):
+            if version["profile"] == profile_name and f"pair:{version['pair_id']}" not in avoid:
+                return _generate_known(data, profile_name, package, contracts, version["pair_id"])
+    else:
+        known = _generate_known(data, profile_name, package, contracts)
+        if known is not None:
+            return known
     try:
-        return _generate_exact(data, profile_name, package, contracts)
+        result = _generate_exact(data, profile_name, package, contracts)
+        if not avoid or source_of(result) not in avoid:
+            return result
+        raise GenerationRejected("version_used", "Deze tune is al een eerdere versie.")
     except GenerationRejected as exc:
         # Byte-exact proof that the file is already tuned is final. Everything
         # else (other software, moved maps, value heuristics) gets a transfer try.
@@ -867,8 +931,8 @@ def _generate_single(data: bytes, profile_name: str, package, contracts: dict | 
                 or exc.code.startswith("input_"):
             raise
         try:
-            return _by_transfer(data, profile_name, package, contracts, hint, min_similarity, min_coverage, exc,
-                                family_floor)
+            return _by_transfer(data, profile_name, package, contracts, hint, min_similarity, min_coverage,
+                                None if exc.code == "version_used" else exc, family_floor, avoid)
         except GenerationRejected:
             if exc.code in ("partially_tuned", "other_modification_present"):
                 raise exc  # the exact-variant finding is the more specific reason

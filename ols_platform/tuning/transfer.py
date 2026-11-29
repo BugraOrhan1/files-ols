@@ -1054,7 +1054,8 @@ def untouched_by_chosen(original: bytes, outputs: list[bytes], chosen: int) -> l
 
 def with_second_opinions(data: bytes, profile: str, package, outcome: dict[str, Any], *, hint: str = "",
                          family_floor: dict[str, float] | None = None,
-                         min_similarity: float = DEFAULT_MIN_SIMILARITY) -> tuple[dict[str, Any], dict[str, Any]]:
+                         min_similarity: float = DEFAULT_MIN_SIMILARITY,
+                         skip: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     """(the transfer to use, how far the other donors agree with it).
 
     High similarity proves that a tune lands in the right place, not that the
@@ -1069,7 +1070,7 @@ def with_second_opinions(data: bytes, profile: str, package, outcome: dict[str, 
     floor = outcome["donor"]["similarity"] - OPINION_WINDOW
     for _ in range(SECOND_OPINIONS):
         other = transfer(data, profile, package, hint=hint, family_floor=family_floor, min_similarity=min_similarity,
-                         min_coverage=1.0, skip={o["donor"]["original_sha256"] for o in outcomes})
+                         min_coverage=1.0, skip={o["donor"]["original_sha256"] for o in outcomes} | set(skip or ()))
         looks_tuned |= other["status"] != "ok" and other.get("code") in ("possibly_tuned", "partially_tuned")
         if other["status"] != "ok" or other["donor"]["similarity"] < floor:
             break
