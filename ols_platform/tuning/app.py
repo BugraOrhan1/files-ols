@@ -37,10 +37,10 @@ DEFAULT_SOURCES = [
 ]
 
 COLORS = {  # background, text, strip
-    "info": ("#eff5ff", "#1e3a8a", "#3b82f6"),
-    "ok": ("#ecfdf3", "#065f46", "#10b981"),
-    "warn": ("#fffaeb", "#92400e", "#f59e0b"),
-    "error": ("#fef2f2", "#991b1b", "#ef4444"),
+    "info": ("#16233f", "#a8e4ff", "#3ee6ff"),
+    "ok": ("#0f2e2a", "#8af5cc", "#00d49a"),
+    "warn": ("#382414", "#ffd08f", "#ff9a3c"),
+    "error": ("#3b1324", "#ffa3bf", "#ff3b6b"),
 }
 
 EVIDENCE_LABELS = {
@@ -93,17 +93,20 @@ def open_path(path: Path) -> None:
         subprocess.Popen(["xdg-open", str(path)])
 
 
-PALETTE = {
-    "bg": "#f1f4f9", "card": "#ffffff", "border": "#dfe4ec", "text": "#1f2937", "muted": "#6b7280",
-    "accent": "#2563eb", "accent_hover": "#1d4ed8", "accent_press": "#1e40af", "accent_soft": "#e8effd",
-    "header": "#0f172a", "header_text": "#f8fafc", "header_muted": "#9fb0c8", "header_button": "#1e293b",
-    "header_button_hover": "#334155", "disabled": "#c7d0dd", "hover": "#e6ecf5", "button": "#f5f7fb",
+PALETTE = {  # "Neon Nacht": dark night-purple, hot-pink accent, sunset stripe under the header
+    "bg": "#140f24", "card": "#1e1735", "border": "#3a2d5c", "text": "#f4eefe", "muted": "#a99cc8",
+    "accent": "#f0177a", "accent_hover": "#ff3d93", "accent_press": "#c40f62", "accent_soft": "#40204f",
+    "header": "#0b0816", "header_text": "#ffffff", "header_muted": "#c4a8e8", "header_button": "#2a1f47",
+    "header_button_hover": "#3d2d66", "disabled": "#4a3f66", "hover": "#2b2148", "button": "#261d40",
+    "note": "#3ee6ff", "on_accent": "#ffffff",
 }
+SUNSET = ("#6a1bd1", "#b5179e", "#f0177a", "#ff5a3c", "#ff9a3c", "#ffd23c")  # stripe colours, left to right
 FONT = "Segoe UI"
+DISPLAY_FONT = "Segoe UI Black"
 
 
 def _style(root) -> None:
-    """A flat, light theme: dark header, white cards, one blue accent."""
+    """A flat, dark neon theme: night-purple background, darker cards, one hot-pink accent."""
 
     from tkinter import ttk
 
@@ -112,8 +115,16 @@ def _style(root) -> None:
     if "clam" in style.theme_names():
         style.theme_use("clam")  # the only built-in theme that takes colours everywhere
     root.configure(bg=p["bg"])
+    # the drop-down list of a combobox is a plain Tk listbox: colour it through the option database
+    root.option_add("*TCombobox*Listbox.background", p["card"])
+    root.option_add("*TCombobox*Listbox.foreground", p["text"])
+    root.option_add("*TCombobox*Listbox.selectBackground", p["accent"])
+    root.option_add("*TCombobox*Listbox.selectForeground", p["on_accent"])
     style.configure(".", font=(FONT, 10), background=p["bg"], foreground=p["text"], bordercolor=p["border"],
-                    lightcolor=p["border"], darkcolor=p["border"], troughcolor=p["hover"], focuscolor=p["accent"])
+                    lightcolor=p["border"], darkcolor=p["border"], troughcolor=p["hover"], focuscolor=p["accent"],
+                    selectbackground=p["accent"], selectforeground=p["on_accent"], insertcolor=p["text"],
+                    fieldbackground=p["card"], arrowcolor=p["text"], indicatorbackground=p["card"],
+                    indicatorforeground=p["accent"])
     style.configure("TFrame", background=p["bg"])
     style.configure("TLabel", background=p["bg"], foreground=p["text"])
     style.configure("Title.TLabel", font=(FONT, 18, "bold"))
@@ -122,9 +133,9 @@ def _style(root) -> None:
     style.configure("Big.TLabel", font=(FONT, 11, "bold"))
     # header bar
     style.configure("Header.TFrame", background=p["header"])
-    style.configure("HeaderTitle.TLabel", background=p["header"], foreground=p["header_text"], font=(FONT, 17, "bold"))
+    style.configure("HeaderTitle.TLabel", background=p["header"], foreground=p["header_text"], font=(DISPLAY_FONT, 20))
     style.configure("HeaderSub.TLabel", background=p["header"], foreground=p["header_muted"], font=(FONT, 9))
-    style.configure("HeaderNote.TLabel", background=p["header"], foreground="#7dd3fc", font=(FONT, 9))
+    style.configure("HeaderNote.TLabel", background=p["header"], foreground=p["note"], font=(FONT, 9))
     style.configure("Header.TButton", background=p["header_button"], foreground=p["header_text"], borderwidth=0,
                     padding=(14, 7), font=(FONT, 10))
     style.map("Header.TButton", background=[("pressed", p["header"]), ("active", p["header_button_hover"])])
@@ -142,24 +153,31 @@ def _style(root) -> None:
     style.map("TButton", background=[("disabled", p["bg"]), ("pressed", p["accent_soft"]), ("active", p["hover"])],
               lightcolor=[("active", p["hover"])], darkcolor=[("active", p["hover"])],
               foreground=[("disabled", p["disabled"])], bordercolor=[("active", p["accent"])])
-    style.configure("Primary.TButton", background=p["accent"], foreground="#ffffff", borderwidth=0,
+    style.configure("Primary.TButton", background=p["accent"], foreground=p["on_accent"], borderwidth=0,
                     font=(FONT, 11, "bold"), padding=(22, 10))
     style.map("Primary.TButton",
               background=[("disabled", p["disabled"]), ("pressed", p["accent_press"]), ("active", p["accent_hover"])],
-              foreground=[("disabled", "#ffffff")])
+              foreground=[("disabled", p["muted"])])
     style.configure("Link.TButton", background=p["bg"], foreground=p["accent"], borderwidth=0, padding=(8, 4))
     style.map("Link.TButton", background=[("active", p["hover"])], foreground=[("active", p["accent_hover"])])
     # inputs, lists, tabs
-    style.configure("TCombobox", fieldbackground=p["card"], background=p["card"], padding=(8, 6), arrowsize=14)
+    style.configure("TCombobox", fieldbackground=p["card"], background=p["button"], foreground=p["text"],
+                    padding=(8, 6), arrowsize=14)
     style.map("TCombobox", fieldbackground=[("readonly", p["card"]), ("disabled", p["bg"])],
               selectbackground=[("readonly", p["card"])], selectforeground=[("readonly", p["text"])],
               bordercolor=[("focus", p["accent"])])
-    style.configure("TEntry", fieldbackground=p["card"], padding=(6, 5))
-    style.configure("TNotebook", background=p["bg"], borderwidth=0, tabmargins=(0, 4, 0, 0))
-    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["muted"], padding=(16, 8), borderwidth=0)
+    style.configure("TEntry", fieldbackground=p["card"], foreground=p["text"], padding=(6, 5))
+    style.map("TEntry", bordercolor=[("focus", p["accent"])])
+    style.configure("TSpinbox", fieldbackground=p["card"], foreground=p["text"], background=p["button"])
+    style.configure("TNotebook", background=p["bg"], borderwidth=0, tabmargins=(0, 4, 0, 0),
+                    bordercolor=p["border"], lightcolor=p["border"], darkcolor=p["border"])
+    style.configure("TNotebook.Tab", background=p["bg"], foreground=p["muted"], padding=(16, 8), borderwidth=0,
+                    bordercolor=p["border"], lightcolor=p["border"], darkcolor=p["border"])
     style.map("TNotebook.Tab", background=[("selected", p["card"]), ("active", p["hover"])],
+              lightcolor=[("selected", p["accent"]), ("", p["border"])],
               foreground=[("selected", p["accent"])])
-    style.configure("Treeview", rowheight=28, background=p["card"], fieldbackground=p["card"], borderwidth=0)
+    style.configure("Treeview", rowheight=28, background=p["card"], fieldbackground=p["card"], foreground=p["text"],
+                    borderwidth=0)
     style.map("Treeview", background=[("selected", p["accent_soft"])], foreground=[("selected", p["text"])])
     style.configure("Treeview.Heading", background=p["bg"], foreground=p["muted"], font=(FONT, 9, "bold"),
                     relief="flat", padding=(6, 6))
@@ -168,9 +186,39 @@ def _style(root) -> None:
     style.configure("Step.TLabelframe.Label", font=(FONT, 11, "bold"))
     style.configure("Horizontal.TProgressbar", background=p["accent"], troughcolor=p["hover"], thickness=8,
                     borderwidth=0)
-    style.configure("TCheckbutton", background=p["bg"])
-    style.configure("TRadiobutton", background=p["bg"])
-    style.configure("TScrollbar", background=p["bg"], troughcolor=p["bg"], borderwidth=0, arrowsize=12)
+    style.configure("TCheckbutton", background=p["bg"], foreground=p["text"])
+    style.map("TCheckbutton", background=[("active", p["bg"])])
+    style.configure("TRadiobutton", background=p["bg"], foreground=p["text"])
+    style.map("TRadiobutton", background=[("active", p["bg"])])
+    style.configure("TScrollbar", background=p["button"], troughcolor=p["bg"], borderwidth=0, arrowsize=12,
+                    arrowcolor=p["muted"])
+    style.map("TScrollbar", background=[("active", p["hover"])])
+
+
+def _sunset_stripe(parent, height: int = 4):
+    """A thin left-to-right sunset gradient, redrawn when the window is resized."""
+
+    import tkinter as tk
+
+    canvas = tk.Canvas(parent, height=height, highlightthickness=0, bd=0, bg=PALETTE["header"])
+
+    def mix(a: str, b: str, t: float) -> str:
+        ca = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+        cb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+        return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
+
+    def draw(event=None) -> None:
+        width = max(1, canvas.winfo_width())
+        canvas.delete("all")
+        stops = len(SUNSET) - 1
+        step = 4
+        for x in range(0, width, step):
+            pos = x / max(1, width - 1) * stops
+            i = min(int(pos), stops - 1)
+            canvas.create_rectangle(x, 0, x + step, height, width=0, fill=mix(SUNSET[i], SUNSET[i + 1], pos - i))
+
+    canvas.bind("<Configure>", draw)
+    return canvas
 
 
 def read_mode(path: Path | None) -> str | None:
@@ -204,7 +252,7 @@ def _card(parent, number: int, title: str, hint: str = ""):
     card = ttk.Frame(parent, style="Card.TFrame", padding=(16, 14))
     head = ttk.Frame(card, style="CardInner.TFrame")
     head.pack(fill="x")
-    tk.Label(head, text=str(number), bg=PALETTE["accent"], fg="#ffffff", font=(FONT, 10, "bold"),
+    tk.Label(head, text=str(number), bg=PALETTE["accent"], fg=PALETTE["on_accent"], font=(FONT, 10, "bold"),
              width=2, padx=2, pady=1).pack(side="left")
     ttk.Label(head, text=title, style="CardTitle.TLabel").pack(side="left", padx=(10, 0))
     if hint:
@@ -296,6 +344,7 @@ class TunerApp:
         # header bar
         header = ttk.Frame(root, style="Header.TFrame", padding=(24, 16))
         header.pack(fill="x")
+        _sunset_stripe(root).pack(fill="x")
         left = ttk.Frame(header, style="Header.TFrame")
         left.pack(side="left", fill="x", expand=True)
         ttk.Label(left, text="OLS Tuner", style="HeaderTitle.TLabel").pack(anchor="w")
@@ -960,6 +1009,8 @@ class ExplainWindow:
             "Overeenkomst is een meting, geen kans. Identiteit, compatibiliteit en referentie zijn aparte "
             "bewijsstatussen; een hoge overeenkomst verhoogt ze nooit.")).pack(fill="x")
         self.text = tk.Text(self.win, wrap="word", font=("Consolas", 9), relief="flat", background=PALETTE["card"],
+                            foreground=PALETTE["text"], insertbackground=PALETTE["text"],
+                            selectbackground=PALETTE["accent"], selectforeground=PALETTE["on_accent"],
                             highlightthickness=1, highlightbackground=PALETTE["border"], padx=10, pady=8)
         self.text.pack(fill="both", expand=True, padx=8, pady=8)
         self.compute()
@@ -1132,7 +1183,9 @@ class LibraryWindow:
         log_frame = ttk.Frame(run)
         log_frame.pack(fill="both", expand=True, pady=(6, 0))
         self.log = tk.Text(log_frame, height=10, wrap="word", font=("Consolas", 9), relief="flat",
-                           background=PALETTE["card"], highlightthickness=1,
+                           background=PALETTE["card"], foreground=PALETTE["text"],
+                           insertbackground=PALETTE["text"], selectbackground=PALETTE["accent"],
+                           selectforeground=PALETTE["on_accent"], highlightthickness=1,
                            highlightbackground=PALETTE["border"], padx=8, pady=6)
         scroll = ttk.Scrollbar(log_frame, command=self.log.yview)
         self.log.configure(yscrollcommand=scroll.set)
