@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS runs (
 DONE_STATES = ("parsed_no_pairs", "parsed_with_pairs", "rejected", "too_large")
 # Bump when extraction rules change: rejected / no-pair files from older scans
 # are then looked at again (unchanged files with pairs are still skipped).
+LOOSE_SOURCE = "Voorbeelden"  # binpairs.SOURCE_KEY: the library folder with loose .bin pairs
 SCAN_VERSION = 4  # 4: older projects (names without tabs) and 16-64 KB memories; 3: version names with commas / long names, re-read earlier rejects
 STATUS_TEXT = {
     "parsed_with_pairs": "gelezen, voorbeelden gevonden",
@@ -381,6 +382,8 @@ def process_project(task: dict[str, Any], reader: Any = None) -> dict[str, Any]:
     Returns only light metadata; the main process writes the checkpoint.
     """
 
+    if task.get("original_path"):
+        return process_bin_pair(task)
     path = Path(task["path"])
     root = Path(task["store_root"])
     reader = reader if reader is not None else _reader_from_spec(task["reader"])
@@ -432,6 +435,40 @@ def process_project(task: dict[str, Any], reader: Any = None) -> dict[str, Any]:
         except Exception as exc:  # parser failure: record and continue
             result.update(status="rejected", message=f"lezer: {exc}", pairs=[], sha256=None)
             return result
+
+
+def process_bin_pair(task: dict[str, Any]) -> dict[str, Any]:
+    """Store one loose pair (original + tune as .bin, see ``binpairs``). Runs in a worker process."""
+
+    from .binpairs import build_pair, check_pair
+
+    path, original_path = Path(task["path"]), Path(task["original_path"])
+    root = Path(task["store_root"])
+    result: dict[str, Any] = {"path": task["path"], "bytes": 0}
+    try:
+        st = path.stat()
+        result["size"], result["mtime_ns"] = st.st_size, st.st_mtime_ns
+        tuned, original = path.read_bytes(), original_path.read_bytes()
+        result["bytes"] = len(tuned) + len(original)
+    except OSError as exc:
+        result.update(status="retry_pending", message=str(exc), pairs=[], sha256=None)
+        return result
+    sha = hashlib.sha256(tuned).hexdigest()
+    reason = check_pair(original, tuned)
+    if reason:
+        result.update(status="rejected", sha256=sha, pairs=[],
+                      message=json.dumps([{"project": path.name, "reason": reason}], ensure_ascii=False))
+        return result
+    pair = build_pair(original, tuned, task["profile"], path.name)
+    save_pair(root, pair)
+    _store_structure(root, pair)
+    result.update(status="parsed_with_pairs", message="", sha256=sha, pairs=[{
+        "pair_id": pair.pair_id, "project_sha256": pair.record["project_sha256"],
+        "original_sha256": pair.record["original_sha256"], "tuned_sha256": pair.record["tuned_sha256"],
+        "profile": pair.profile, "family_key": pair.family_key, "variant_key": pair.variant_key,
+        "project_name": pair.record["project_name"], "tuned_version_name": pair.record["tuned_version_name"],
+    }])
+    return result
 
 
 PARALLEL_VARIANTS = 64   # fewer new variants are prepared in this process
@@ -660,8 +697,18 @@ class Library:
                 if stopped():
                     stats["status"] = "interrupted"
                     continue
+                loose: dict[str, dict[str, Any]] = {}
                 try:
-                    walker = list(_walk_ols(root))
+                    if source_key == LOOSE_SOURCE:  # original + tune as plain .bin files
+                        from .binpairs import find_pairs
+
+                        planned, skipped = find_pairs(root)
+                        loose = {p["tuned"]: p for p in planned}
+                        walker = [Path(p["tuned"]) for p in planned]
+                        for item in skipped:
+                            say(f"{source_key}: {item['file']} – overgeslagen: {item['reason']}")
+                    else:
+                        walker = list(_walk_ols(root))
                 except OSError as exc:
                     stats["status"] = f"unavailable: {exc.strerror or exc}"
                     say(f"Bron {source_key} niet bereikbaar ({root}): {exc.strerror or exc}")
@@ -703,6 +750,8 @@ class Library:
                         task = {"path": key, "store_root": str(self.root), "reader": spec, "network": network,
                                 "export_hashes": sorted(export_hashes), "max_file_bytes": max_file_bytes,
                                 "retries": retries, "retry_delay": retry_delay}
+                        if key in loose:
+                            task.update(original_path=loose[key]["original"], profile=loose[key]["profile"])
                         processed += 1
                         if pool is None:
                             finish(process_project(task, reader))

@@ -163,6 +163,7 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
     and start over."""
 
     from .__main__ import _reader, _sources
+    from .binpairs import examples_source
     from .library import Library, source_line
     from .package import PackageStore
 
@@ -252,11 +253,13 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
             new_pairs = 0
             last_publish["pairs"] = 0  # on_pairs counts per scan
             known["pairs"] = _pair_count(library)
-            if not sources:
+            # loose original + tune .bin pairs in the library's 'voorbeelden' folder count as a source too
+            scan_sources = {**_sources(sources), **examples_source(root)}
+            if not scan_sources:
                 status.say("Geen bronmappen ingesteld.")
             else:
                 summary = library.scan(
-                    _sources(sources), _reader(settings.get("py_ols") or None),
+                    scan_sources, _reader(settings.get("py_ols") or None),
                     export_dirs=[Path(settings["exports"])] if settings.get("exports") else [],
                     progress=status.say, stop=stop, on_file=on_file, on_pairs=on_pairs, workers=workers,
                 )
