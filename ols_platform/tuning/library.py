@@ -68,8 +68,9 @@ CREATE TABLE IF NOT EXISTS runs (
 DONE_STATES = ("parsed_no_pairs", "parsed_with_pairs", "rejected", "too_large")
 # Bump when extraction rules change: rejected / no-pair files from older scans
 # are then looked at again (unchanged files with pairs are still skipped).
+NEWER_FORMAT_RESCAN_FROM = 4  # files read by version 4 are re-read only when they had no versions
 LOOSE_SOURCE = "Voorbeelden"  # binpairs.SOURCE_KEY: the library folder with loose .bin pairs
-SCAN_VERSION = 4  # 4: older projects (names without tabs) and 16-64 KB memories; 3: version names with commas / long names, re-read earlier rejects
+SCAN_VERSION = 5  # 5: newer projects (format 859) without a version record, re-read only those rejects; 4: older projects (names without tabs) and 16-64 KB memories; 3: version names with commas / long names, re-read earlier rejects
 STATUS_TEXT = {
     "parsed_with_pairs": "gelezen, voorbeelden gevonden",
     "parsed_no_pairs": "gelezen, geen bruikbare versies",
@@ -724,7 +725,9 @@ class Library:
                     row[0]: (row[1], row[2], row[3])
                     for row in self.db.execute(
                         "SELECT path,size,mtime_ns,status FROM files WHERE source=? AND "
-                        "(status='parsed_with_pairs' OR scan_version>=?)", (source_key, SCAN_VERSION))
+                        "(status='parsed_with_pairs' OR scan_version>=? OR (scan_version>=? AND "
+                        "message NOT LIKE '%geen versies%' AND message NOT LIKE '%versierecord%'))",
+                        (source_key, SCAN_VERSION, NEWER_FORMAT_RESCAN_FROM))
                 } if walker else {}
                 done = 0
                 pending: dict[Any, str] = {}

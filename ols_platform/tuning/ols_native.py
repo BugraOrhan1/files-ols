@@ -8,7 +8,12 @@ WinOLS and without the GPL py-ols parser:
 * the binary-version record (class marker 0x42007899) that gives the base
   offset, blob size and number of version slots;
 * version images at ``base + 4 + i * blob_size`` (verified against 14
-  independent WinOLS exports, see TUNING_STATUS.md).
+  independent WinOLS exports, see TUNING_STATUS.md);
+* newer projects (format 859) have no such record: their version images
+  follow the marker 0x98728833 back to back up to the end of the file, the
+  original first (verified on five projects against the exported .bin files).
+  The reader reports where that area starts; the caller divides it by the
+  number of versions in the RevisionTag.
 
 Format facts were cross-checked against py-ols' output on the repository
 samples (tests/test_tuning_native.py); no parser code was copied.
@@ -30,6 +35,9 @@ VERSION_MARKER = struct.pack("<I", 0x42007899)
 IMAGE_SHIFT = 4
 TERMINATED_STRINGS_BEFORE = 440  # older formats end every non-empty header string with a NUL
 MIN_BLOB = 0x4000  # 16 KB: older ECUs keep their data in 32 KB memories
+IMAGE_AREA_MARKER = struct.pack("<I", 0x98728833)
+IMAGE_AREA_SEARCH = 64 * 1024 * 1024
+MAX_AREA_CANDIDATES = 4
 
 
 @dataclass
@@ -48,6 +56,8 @@ class NativeSnapshot:
     version_slots: list[NativeSlot]
     maps: tuple = ()
     issues: list[str] = field(default_factory=list)
+    # newer format: offsets of the marker before the back-to-back version images
+    image_areas: list[int] = field(default_factory=list)
 
 
 class NativeOlsReader:
@@ -59,7 +69,33 @@ class NativeOlsReader:
             head = handle.read(0x4000)
             handle.seek(0, 2)
             size = handle.tell()
-        return parse_header_and_layout(head, size)
+            snapshot = parse_header_and_layout(head, size)
+            if not snapshot.version_slots:
+                snapshot.image_areas = _find_image_areas(handle, size)
+        return snapshot
+
+
+def _find_image_areas(handle, size: int) -> list[int]:
+    """Offsets of the image-area marker (newer projects), first ones only."""
+
+    found: list[int] = []
+    chunk, overlap, pos = 1 << 20, len(IMAGE_AREA_MARKER) - 1, 0
+    handle.seek(0)
+    tail = b""
+    while pos < min(size, IMAGE_AREA_SEARCH) and len(found) < MAX_AREA_CANDIDATES:
+        block = handle.read(chunk)
+        if not block:
+            break
+        data = tail + block
+        base = pos - len(tail)
+        i = data.find(IMAGE_AREA_MARKER)
+        while i >= 0 and len(found) < MAX_AREA_CANDIDATES:
+            if base + i not in found:
+                found.append(base + i)
+            i = data.find(IMAGE_AREA_MARKER, i + 1)
+        tail = data[-overlap:]
+        pos += len(block)
+    return found
 
 
 def _string(data: bytes, pos: int) -> tuple[str | None, int]:

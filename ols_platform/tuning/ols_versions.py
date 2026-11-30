@@ -278,6 +278,8 @@ def inspect_project(path: Path, reader: Any, project_sha256: str | None = None) 
         }
         for slot in snapshot.version_slots
     ]
+    if not slots and tag is not None:
+        slots = _area_slots(path, getattr(snapshot, "image_areas", []), tag.declared_count + 1)
     if tag is not None and slots and len(slots) != tag.declared_count + 1:
         issues.append(
             f"Aantal binaire slots ({len(slots)}) past niet bij RevisionTag "
@@ -324,6 +326,25 @@ def inspect_project(path: Path, reader: Any, project_sha256: str | None = None) 
 # four projects (SHA-256 identical); the parser's own "marker + payload"
 # reading is offset by these four bytes.
 IMAGE_SHIFT = 4
+
+
+def _area_slots(path: Path, areas: list[int], count: int) -> list[dict[str, Any]]:
+    """Slots of a newer project: ``count`` equal images after the area marker up to the end
+    of the file (the marker takes the place of py-ols' four bytes before an image)."""
+
+    from .ols_native import MIN_BLOB
+
+    size = path.stat().st_size
+    for marker in areas:
+        total = size - marker - IMAGE_SHIFT
+        if count < 1 or total <= 0 or total % count:
+            continue
+        blob = total // count
+        if blob < MIN_BLOB:
+            continue
+        return [{"slot_index": i, "blob_offset": marker + i * blob, "blob_size": blob, "sha256": "",
+                 "status": "present"} for i in range(count)]
+    return []
 
 
 def read_slot(path: Path, slot: dict[str, Any]) -> bytes:

@@ -163,12 +163,13 @@ class FakeReader:
 
 
 def write_native_project(path: Path, images: list[bytes], names: list[tuple[str, str]],
-                         meta: dict[str, str]) -> None:
-    """Synthetic project in the real WinOLS layout read by NativeOlsReader."""
+                         meta: dict[str, str], newer: bool = False) -> None:
+    """Synthetic project in the real WinOLS layout read by NativeOlsReader. ``newer``: the
+    format-859 layout (no version record; images after an area marker up to the end of the file)."""
 
-    from ols_platform.tuning.ols_native import HEADER_FIELDS, MAGIC
+    from ols_platform.tuning.ols_native import HEADER_FIELDS, IMAGE_AREA_MARKER, MAGIC
 
-    head = bytearray(MAGIC + struct.pack("<H", 597) + b"\x00" * 6)
+    head = bytearray(MAGIC + struct.pack("<H", 859 if newer else 597) + b"\x00" * 6)
     for field in HEADER_FIELDS:
         value = meta.get(field, "").encode("cp1252")
         head += struct.pack("<I", len(value)) + value
@@ -178,6 +179,12 @@ def write_native_project(path: Path, images: list[bytes], names: list[tuple[str,
     record_at = len(head)
     head += b"\x00" * 64 + tag
     head += b"\x00" * (4096 - len(head) % 4096)
+    if newer:
+        body = bytearray(head) + b"\x00" * 0x5123 + IMAGE_AREA_MARKER  # maps etc. come before the images
+        for image in images:
+            body += image
+        path.write_bytes(bytes(body))
+        return
     base = len(head) - 4
     record = struct.pack("<5I", 0, base, size, 0x42007899, len(images)) + struct.pack("<I", 8) + b"Original" + struct.pack("<I", 0)
     head[record_at:record_at + len(record)] = record
