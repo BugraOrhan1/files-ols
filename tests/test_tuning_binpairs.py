@@ -78,7 +78,23 @@ class FindPairsTests(unittest.TestCase):
         table = bytearray(original)  # a map whose bytes happen to read as text, changed by the tune
         table[0x3000:0x300E] = b"\x003S3S3S3S3S3S\x00"
         self.assertIsNone(check_pair(bytes(table), tune(bytes(table), 0x3001, 0x05, 12)))
+        table[0x4000:0x400C] = b"\x00KGFIKJA941\x00"  # varied text-like map bytes (BMW 1 serie pops)
+        self.assertIsNone(check_pair(bytes(table), tune(bytes(table), 0x3FF0, 0xEE, 64)))
         self.assertIn("Software-identificatie", check_pair(original, tune(other_software(original), 0x2000, 0xC4)))
+        moved = bytearray(other_software(original))  # the new stamp somewhere else in the next version
+        moved[0x200:0x20E] = bytes(14)
+        moved[0x6000:0x6010] = b"\0R4C9L8S8BQBYW1\0"
+        self.assertIn("Software-identificatie", check_pair(original, bytes(moved)))
+
+    def test_original_without_extension_is_paired(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            original = image(3)
+            (folder / "bmw876").write_bytes(original)
+            (folder / "notities.txt").write_bytes(original)  # not an ECU image
+            (folder / "24-7 BMW 1 serie ( Pop & bang-crackle map ).bin").write_bytes(tune(original, 0x2000, 0xC4))
+            planned, _ = find_pairs(folder)
+            self.assertEqual([(Path(p["original"]).name, p["profile"]) for p in planned], [("bmw876", "pop_bang")])
 
     def test_examples_source_only_when_the_folder_exists(self):
         with tempfile.TemporaryDirectory() as tmp:

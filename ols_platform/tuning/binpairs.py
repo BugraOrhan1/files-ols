@@ -45,6 +45,34 @@ def id_strings(data: bytes) -> frozenset[bytes]:
     return frozenset(s for s in _ID_STRING.findall(data) if len(set(s)) >= 5)
 
 
+def _replaced_by_id(data: bytes, other: bytes, token: bytes, other_ids: frozenset[bytes]) -> bool:
+    """Somewhere ``token`` stands in ``data``, ``other`` has another identification string."""
+
+    start = data.find(token)
+    while start >= 0:
+        for found in _ID_STRING.finditer(other, max(0, start - 1), start + len(token) + 1):
+            if found.group(0) in other_ids and found.start() < start + len(token) and found.end() > start:
+                return True
+        start = data.find(token, start + 1)
+    return False
+
+
+def same_software(original: bytes, tuned: bytes) -> bool:
+    """The same identification strings in both, apart from map bytes that happen to read as text.
+
+    A tune can rewrite a table whose bytes look like 'KGFIKJA941'; then the tune has no other
+    identification string at that place. Another software version has one there (R4C9L8S8BQBYW1
+    instead of R4C9L8S8BQCUW1), or a differing string of the same length and kind elsewhere."""
+
+    a, b = id_strings(original), id_strings(tuned)
+    only_a, only_b = a - b, b - a
+    if any(_replaced_by_id(original, tuned, t, b) for t in only_a):
+        return False
+    if any(_replaced_by_id(tuned, original, t, a) for t in only_b):
+        return False
+    return not any(len(x) == len(y) and x[:4] == y[:4] for x in only_a for y in only_b)
+
+
 def examples_source(store_root: Path) -> dict[str, Path]:
     """{'Voorbeelden': <root>/voorbeelden} when that folder exists, else {}."""
 
@@ -66,12 +94,27 @@ def _differing(a: bytes, b: bytes, limit: int) -> int:
     return count
 
 
+IMAGE_EXTENSIONS = {".bin", ".ori", ".org", ".original", ".mod", ".tun"}
+_EXTENSION = re.compile(r"\.[a-z0-9]{1,4}")
+
+
+def _is_image(path: Path) -> bool:
+    """A .bin (or .ori, ...) file, or a name without a real extension ('bmw876', 'MED17.7.7 Bench')."""
+
+    ext = path.suffix.lower()
+    return ext in IMAGE_EXTENSIONS or not _EXTENSION.fullmatch(ext)
+
+
+def _name(path: Path) -> str:
+    return path.stem if path.suffix.lower() in IMAGE_EXTENSIONS else path.name
+
+
 def find_pairs(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Planned pairs ``{"original", "tuned", "profile"}`` and the tunes that were not paired (with why)."""
 
-    files = sorted((p for p in Path(folder).rglob("*") if p.is_file() and p.suffix.lower() == ".bin"),
+    files = sorted((p for p in Path(folder).rglob("*") if p.is_file() and _is_image(p)),
                    key=lambda p: str(p).lower())
-    named = [(p, classify_profile(p.stem)) for p in files]
+    named = [(p, classify_profile(_name(p))) for p in files]
     tunes = [(p, prof) for p, prof in named if prof not in ("original", "other")]
     bases = [p for p, prof in named if prof in ("original", "other")]
     size_of = {p: p.stat().st_size for p in files}
@@ -88,8 +131,7 @@ def find_pairs(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]
         if NOT_LEARNED.intersection(profile.split("+")):
             skipped.append({"file": tuned.name, "reason": "emissie- of foutcode-uitschakeling wordt niet geleerd"})
             continue
-        ids = id_strings(data(tuned))
-        candidates = [b for b in bases if size_of[b] == size_of[tuned] and id_strings(data(b)) == ids]
+        candidates = [b for b in bases if size_of[b] == size_of[tuned] and same_software(data(b), data(tuned))]
         limit = int(size_of[tuned] * MAX_FRACTION)
         best, best_diff = None, limit + 1
         for base in candidates:
@@ -136,7 +178,7 @@ def build_pair(original: bytes, tuned: bytes, profile: str, name: str) -> Traini
             "original_slot": 0,
             "tuned_slot": 1,
             "original_version_name": "Origineel",
-            "tuned_version_name": Path(name).stem,
+            "tuned_version_name": _name(Path(name)),
             "checksum_note": "",
             "checksum_state": "unknown",
             "original_sha256": original_sha,
@@ -162,7 +204,7 @@ def check_pair(original: bytes, tuned: bytes) -> str | None:
 
     if len(original) != len(tuned):
         return "Tune heeft een andere lengte dan het origineel."
-    if id_strings(original) != id_strings(tuned):
+    if not same_software(original, tuned):
         return "Software-identificatie verschilt tussen origineel en tune."
     differing = sum(e - s for s, e in diff_regions(original, tuned, 0))
     if differing == 0:
