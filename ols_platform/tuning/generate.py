@@ -724,6 +724,9 @@ def match_line(result: GenerationResult) -> str:
         how = f"{similarity:.0%} gelijk" if isinstance(similarity, (int, float)) else "gelijkend"
         return (f"OVERGEZET, GEEN EXACTE MATCH: de tune van een voorbeeld ({how}) is kaart voor kaart op dit bestand "
                 "gezet. Dat is minder zeker dan 100/100: controleer de kaarten voor het flashen.")
+    if result.evidence_level == "TEST":
+        return ("TEST, NIET BEWEZEN: de bibliotheek heeft deze tuning niet voor dit bestand; dit is een voorzichtige "
+                "proefversie. Eerst op de auto testen en loggen.")
     if result.evidence_level == "COMBINED":
         return "SAMENGESTELD, GEEN EXACTE MATCH: losse tunes samengevoegd; controleer het resultaat in WinOLS."
     return "GELEERD, GEEN EXACTE MATCH: tune uit geleerde regels voor deze software; controleer voor het flashen."
@@ -757,7 +760,8 @@ def source_of(result: GenerationResult) -> str:
 def generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
              hint: str = "", min_similarity: float | None = None,
              min_coverage: float | None = None, family_floor: dict[str, float] | None = None,
-             avoid: set[str] | frozenset[str] | None = None) -> GenerationResult:
+             avoid: set[str] | frozenset[str] | None = None, strength: str | None = None,
+             test: bool = False) -> GenerationResult:
     """The tune itself when the library has it; a combination without an
     example is joined from its separate tunes. The first note always says
     whether it is an exact match.
@@ -766,15 +770,28 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     tunes ('tune:<sha256>') of earlier versions are not used again, so the
     result is another real tune from the library, or a refusal. With
     'bytes:<n>' (changed bytes of an earlier version) a new version that
-    changes far more than that is passed over as well."""
+    changes far more than that is passed over as well.
 
+    ``test`` makes a TEST tune when the library cannot prove the tune (see
+    :mod:`.strength`); ``strength`` ('zachter' or 'harder') scales the map
+    changes of a pop & bang tune."""
+
+    from .strength import POP_FACTORS, make_test, scale_result, test_allowed
+
+    if strength is not None:
+        if strength not in POP_FACTORS:
+            raise ValueError(strength)
+        if split_strength(profile_name.partition("@")[0])[0] != "pop_bang":
+            raise GenerationRejected("strength_not_available", "Zachter of harder kan alleen bij Pop & Bang zonder "
+                                     "andere tuning erbij.")
     avoid = frozenset(avoid or ())
     sizes = [int(a.split(":", 1)[1]) for a in avoid if a.startswith("bytes:")]
     limit = NEW_VERSION_GROWTH * max(sizes) + NEW_VERSION_MARGIN if sizes else None
+    options = {"hint": hint, "min_similarity": min_similarity, "min_coverage": min_coverage,
+               "family_floor": family_floor}
     for _ in range(NEW_VERSION_TRIES):
         try:
-            result = _generate(data, profile_name, package, contracts, hint=hint, min_similarity=min_similarity,
-                               min_coverage=min_coverage, family_floor=family_floor, avoid=avoid)
+            result = _generate(data, profile_name, package, contracts, avoid=avoid, **options)
         except GenerationRejected as exc:
             if avoid and exc.code not in FINAL_CODES and not exc.code.startswith("input_"):
                 raise GenerationRejected(
@@ -783,7 +800,10 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
                     "in de bibliotheek is al voor een eerdere versie gebruikt, geeft dezelfde tune of verandert "
                     "veel meer dan de eerdere versie (mogelijk met een stage-tune erin). "
                     "Meer projecten van deze software in de bibliotheek geven meer versies.", exc.details) from exc
-            raise
+            if not test or avoid or exc.code in FINAL_CODES or exc.code.startswith("input_") \
+                    or not test_allowed(profile_name):
+                raise
+            result = make_test(data, profile_name, package, contracts, exc, options)
         tune = f"tune:{hashlib.sha256(result.output).hexdigest()}"
         changed = _changed_bytes(data, result.output)
         if not avoid or (tune not in avoid and (limit is None or changed <= limit)):
@@ -795,6 +815,9 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
             "no_other_version",
             f"Geen andere versie van {profile_label(profile_name)} voor dit bestand: de volgende voorbeelden geven "
             "precies dezelfde tune als een eerdere versie of veranderen veel meer (mogelijk met een stage-tune erin).")
+    if strength is not None:
+        result = scale_result(data, result, POP_FACTORS[strength], f"Pop & Bang {strength}")
+        changed = _changed_bytes(data, result.output)
     result.identity = dict(result.identity, source=source_of(result),
                            tune_sha256=hashlib.sha256(result.output).hexdigest(), changed_bytes=changed)
     result.notes.insert(0, match_line(result))

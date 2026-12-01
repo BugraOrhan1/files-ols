@@ -50,7 +50,23 @@ EVIDENCE_LABELS = {
     "REPRODUCTION_ONLY": "Geleerde tuning (slechts één project van deze software – extra controle aanbevolen)",
     "COMBINED": "Samengesteld uit losse tunes – controleer het resultaat",
     "DONOR_TRANSFER": "Overgezet van het meest gelijkende bestand uit uw database – controleer het resultaat",
+    "TEST": "TEST – niet bewezen voor dit bestand: eerst op de auto testen en loggen",
 }
+
+STRENGTHS = {"Normaal": None, "Zachter": "zachter", "Harder": "harder"}  # pop & bang
+TEST_SUFFIX = " (TEST)"
+
+
+def test_choices(profiles: list[str]) -> list[str]:
+    """Tunings that are not proven for this file but can be tried as a TEST:
+    the extras the app knows and Stage 2 next to Stage 1 (never emission tunes)."""
+
+    from .compose import COMBINABLE
+
+    out = [p for p in COMBINABLE if p not in profiles]
+    if "stage1" in profiles and "stage2" not in profiles:
+        out.insert(0, "stage2")
+    return out
 
 
 def split_source(entry: str) -> tuple[str, str]:
@@ -388,8 +404,13 @@ class TunerApp:
                                         values=[], width=40, font=(FONT, 10))
         self.profile_box.pack(side="left")
         self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.check_original())
-        ttk.Label(body, text="Alleen tunings die uw database voor deze software bevat.",
-                  style="CardMuted.TLabel", wraplength=330).pack(side="left", padx=14)
+        # pop & bang: zachter of harder dan de echte tune (alleen de kaarten, schakelaars blijven gelijk)
+        self.strength_var = tk.StringVar(value="Normaal")
+        self.strength_box = ttk.Combobox(body, textvariable=self.strength_var, state="readonly",
+                                         values=list(STRENGTHS), width=9, font=(FONT, 10))
+        self.strength_box.bind("<<ComboboxSelected>>", lambda _e: self.check_original())
+        ttk.Label(body, text="Tunings uit uw database; met (TEST) erachter: niet bewezen, eerst testen.",
+                  style="CardMuted.TLabel", wraplength=300).pack(side="right", padx=14)
 
         # Step 3
         step3, body = _card(outer, 3, "Getunde BIN")
@@ -530,6 +551,18 @@ class TunerApp:
     def _profile_key(self) -> str:
         return self.profile_map.get(self.profile_var.get(), "")
 
+    def _strength(self, profile: str) -> str | None:
+        """Zachter/harder only for pop & bang on its own; the choice is shown only then."""
+
+        from .ols_versions import split_strength
+
+        if split_strength(profile.partition("@")[0])[0] != "pop_bang":
+            self.strength_box.pack_forget()
+            return None
+        if not self.strength_box.winfo_ismapped():
+            self.strength_box.pack(side="left", padx=(8, 0))
+        return STRENGTHS.get(self.strength_var.get())
+
     def _transfer_options(self) -> dict:
         def pct(key, default):
             try:
@@ -659,6 +692,7 @@ class TunerApp:
         state = "disabled" if label else "normal"
         self.open_button.configure(state=state)
         self.profile_box.configure(state="disabled" if label else "readonly")
+        self.strength_box.configure(state="disabled" if label else "readonly")
         self.message.set_busy(bool(label))
         if label:
             self.make_button.configure(state="disabled")
@@ -726,6 +760,8 @@ class TunerApp:
                           variant["variant_key"] if variant else "geen exacte variant (overzetten)",
                           ", ".join(profiles))
             self.profile_map = {profile_label(p): p for p in profiles}
+            for p in test_choices(profiles):
+                self.profile_map[profile_label(p) + TEST_SUFFIX] = p
             # every separate version of this exact original (e.g. two kinds of pop & bang)
             several = [v for v in versions if sum(w["profile"] == v["profile"] for w in versions) > 1]
             for v in several:
@@ -733,7 +769,8 @@ class TunerApp:
                     f"{v['profile']}@{v['pair_id']}"
             self.profile_box.configure(values=list(self.profile_map))
             choice = previous if previous in profiles else ("stage1" if "stage1" in profiles else profiles[0])
-            self.profile_var.set(profile_label(choice))
+            label = profile_label(choice)
+            self.profile_var.set(label if label in self.profile_map else label + TEST_SUFFIX)
             self.check_original()
 
         self._run("Bestand wordt herkend…", work, done)
@@ -754,15 +791,17 @@ class TunerApp:
         if not profile:
             return
         path, package, options, store = self.original, self.package, self._transfer_options(), self.store
+        strength = self._strength(profile)
 
         def work():
-            return generate(path.read_bytes(), profile, package, store.contracts(), **options)
+            return generate(path.read_bytes(), profile, package, store.contracts(), strength=strength, test=True,
+                            **options)
 
         def done(result, error) -> None:
             if error is not None:
                 self._show_error(error, f"Tuning {profile}")
                 return
-            self._versions[(result.input_sha256, profile)] = {
+            self._versions[(result.input_sha256, profile, strength)] = {
                 "avoid": versions_avoid(result), "count": 1}
             self.version = 1
             self._show_result(result)
@@ -776,7 +815,8 @@ class TunerApp:
         if self.result is None or self.original is None or self.package is None:
             return
         profile = self._profile_key()
-        key = (self.result.input_sha256, profile)
+        strength = self._strength(profile)
+        key = (self.result.input_sha256, profile, strength)
         record = self._versions.setdefault(key, {
             "avoid": versions_avoid(self.result), "count": 1})
         avoid = frozenset(record["avoid"])
@@ -786,7 +826,8 @@ class TunerApp:
         self.new_version_button.configure(state="disabled")
 
         def work():
-            return generate(path.read_bytes(), profile, package, store.contracts(), avoid=avoid, **options)
+            return generate(path.read_bytes(), profile, package, store.contracts(), avoid=avoid, strength=strength,
+                            **options)
 
         def done(result, error) -> None:
             if error is not None:
@@ -854,7 +895,9 @@ class TunerApp:
         self.make_button.configure(state="normal")
         self.new_version_button.configure(state="normal")
         label = f"Versie {self.version} – " if self.version > 1 else ""
-        if result.evidence_level == "DONOR_TRANSFER":
+        if result.evidence_level == "TEST":
+            self.message.show("warn", f"{label}TEST – klaar om te maken, eerst op de auto testen", "\n".join(lines))
+        elif result.evidence_level == "DONOR_TRANSFER":
             self.message.show("ok", f"{label}Overgezet – klaar om te maken", "\n".join(lines))
         else:
             self.message.show("ok", f"{label}Herkend – klaar om te maken", "\n".join(lines))
@@ -891,6 +934,13 @@ class TunerApp:
         result = self.result
         output_dir = Path(self.settings.data["output_dir"])
         tag = "".join(ch if ch.isalnum() else "-" for ch in profile_label(result.profile)).strip("-")
+        from .strength import POP_FACTORS
+
+        strength = {v: k for k, v in POP_FACTORS.items()}.get(result.identity.get("strength"))
+        if strength:
+            tag += f"_{strength}"
+        if result.evidence_level == "TEST":
+            tag += "_TEST"
         version = f"_v{self.version}" if self.version > 1 else ""
         name = f"{self.original.stem}_{tag}{version}_{result.output_sha256[:8]}.bin".replace("--", "-")
         if ask_path:
