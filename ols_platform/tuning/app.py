@@ -26,6 +26,7 @@ from .offthread import OffThread, stall_text
 from .practice import family_line, read_stats, summary_line
 from .generate import GenerationRejected, GenerationResult, available_profiles, generate
 from .ols_versions import profile_label
+from .strength import POP_MAX, POP_MIN, pop_factor, strength_label
 from .package import PackageStore, contract_for, write_package
 from .library import source_line, source_totals
 
@@ -53,7 +54,6 @@ EVIDENCE_LABELS = {
     "TEST": "TEST – niet bewezen voor dit bestand: eerst op de auto testen en loggen",
 }
 
-STRENGTHS = {"Normaal": None, "Zachter": "zachter", "Harder": "harder"}  # pop & bang
 TEST_SUFFIX = " (TEST)"
 
 
@@ -403,12 +403,20 @@ class TunerApp:
         self.profile_box = ttk.Combobox(body, textvariable=self.profile_var, state="readonly",
                                         values=[], width=40, font=(FONT, 10))
         self.profile_box.pack(side="left")
-        self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self.check_original())
-        # pop & bang: zachter of harder dan de echte tune (alleen de kaarten, schakelaars blijven gelijk)
-        self.strength_var = tk.StringVar(value="Normaal")
-        self.strength_box = ttk.Combobox(body, textvariable=self.strength_var, state="readonly",
-                                         values=list(STRENGTHS), width=9, font=(FONT, 10))
-        self.strength_box.bind("<<ComboboxSelected>>", lambda _e: self.check_original())
+        self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self._profile_chosen())
+        # pop & bang: elke klik op Harder/Zachter een stapje harder of zachter dan de echte tune
+        # (alleen de kaarten; schakelaars en losse waarden blijven gelijk)
+        self.pop_level = 0
+        self.strength_box = ttk.Frame(body, style="CardInner.TFrame")
+        self.softer_button = ttk.Button(self.strength_box, text="Zachter", width=8,
+                                        command=lambda: self.change_strength(-1))
+        self.softer_button.pack(side="left")
+        self.strength_var = tk.StringVar(value=strength_label(1.0))
+        ttk.Label(self.strength_box, textvariable=self.strength_var, style="CardMuted.TLabel").pack(
+            side="left", padx=6)
+        self.harder_button = ttk.Button(self.strength_box, text="Harder", width=8,
+                                        command=lambda: self.change_strength(1))
+        self.harder_button.pack(side="left")
         ttk.Label(body, text="Tunings uit uw database; met (TEST) erachter: niet bewezen, eerst testen.",
                   style="CardMuted.TLabel", wraplength=300).pack(side="right", padx=14)
 
@@ -551,8 +559,8 @@ class TunerApp:
     def _profile_key(self) -> str:
         return self.profile_map.get(self.profile_var.get(), "")
 
-    def _strength(self, profile: str) -> str | None:
-        """Zachter/harder only for pop & bang on its own; the choice is shown only then."""
+    def _strength(self, profile: str) -> float | None:
+        """Zachter/harder only for pop & bang on its own; the buttons are shown only then."""
 
         from .ols_versions import split_strength
 
@@ -561,7 +569,24 @@ class TunerApp:
             return None
         if not self.strength_box.winfo_ismapped():
             self.strength_box.pack(side="left", padx=(8, 0))
-        return STRENGTHS.get(self.strength_var.get())
+        factor = pop_factor(self.pop_level)
+        self.strength_var.set(strength_label(factor))
+        self.softer_button.configure(state="disabled" if factor <= POP_MIN else "normal")
+        self.harder_button.configure(state="disabled" if factor >= POP_MAX else "normal")
+        return None if factor == 1 else factor
+
+    def _profile_chosen(self) -> None:
+        self.pop_level = 0  # another tuning starts at the real tune again
+        self.check_original()
+
+    def change_strength(self, step: int) -> None:
+        """One press: a step harder (+1) or softer (-1) than now, until the customer likes it."""
+
+        factor = pop_factor(self.pop_level + step)
+        if factor == pop_factor(self.pop_level):
+            return  # at the limit
+        self.pop_level += step
+        self.check_original()
 
     def _transfer_options(self) -> dict:
         def pct(key, default):
@@ -640,6 +665,7 @@ class TunerApp:
 
     def set_original(self, path: Path) -> None:
         self.original = path
+        self.pop_level = 0
         size = path.stat().st_size
         self.file_var.set(path.name)
         self.file_detail_var.set(f"{size:,} bytes  ·  {path.parent}".replace(",", "."))
@@ -692,7 +718,9 @@ class TunerApp:
         state = "disabled" if label else "normal"
         self.open_button.configure(state=state)
         self.profile_box.configure(state="disabled" if label else "readonly")
-        self.strength_box.configure(state="disabled" if label else "readonly")
+        factor = pop_factor(self.pop_level)
+        self.softer_button.configure(state="disabled" if label or factor <= POP_MIN else "normal")
+        self.harder_button.configure(state="disabled" if label or factor >= POP_MAX else "normal")
         self.message.set_busy(bool(label))
         if label:
             self.make_button.configure(state="disabled")
@@ -934,11 +962,9 @@ class TunerApp:
         result = self.result
         output_dir = Path(self.settings.data["output_dir"])
         tag = "".join(ch if ch.isalnum() else "-" for ch in profile_label(result.profile)).strip("-")
-        from .strength import POP_FACTORS
-
-        strength = {v: k for k, v in POP_FACTORS.items()}.get(result.identity.get("strength"))
+        strength = result.identity.get("strength")
         if strength:
-            tag += f"_{strength}"
+            tag += f"_sterkte{round(strength * 100)}"
         if result.evidence_level == "TEST":
             tag += "_TEST"
         version = f"_v{self.version}" if self.version > 1 else ""

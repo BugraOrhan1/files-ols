@@ -760,7 +760,7 @@ def source_of(result: GenerationResult) -> str:
 def generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
              hint: str = "", min_similarity: float | None = None,
              min_coverage: float | None = None, family_floor: dict[str, float] | None = None,
-             avoid: set[str] | frozenset[str] | None = None, strength: str | None = None,
+             avoid: set[str] | frozenset[str] | None = None, strength: float | None = None,
              test: bool = False) -> GenerationResult:
     """The tune itself when the library has it; a combination without an
     example is joined from its separate tunes. The first note always says
@@ -773,13 +773,15 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     changes far more than that is passed over as well.
 
     ``test`` makes a TEST tune when the library cannot prove the tune (see
-    :mod:`.strength`); ``strength`` ('zachter' or 'harder') scales the map
-    changes of a pop & bang tune."""
+    :mod:`.strength`); ``strength`` (e.g. 0.7 softer, 1.3 harder; see
+    :func:`.strength.pop_factor`) scales the map changes of a pop & bang tune."""
 
-    from .strength import POP_FACTORS, make_test, scale_result, test_allowed
+    from .strength import POP_MAX, POP_MIN, make_test, scale_result, strength_label, test_allowed
 
+    if strength is not None and round(strength, 3) == 1:
+        strength = None
     if strength is not None:
-        if strength not in POP_FACTORS:
+        if not POP_MIN - 1e-9 <= strength <= POP_MAX + 1e-9:
             raise ValueError(strength)
         if split_strength(profile_name.partition("@")[0])[0] != "pop_bang":
             raise GenerationRejected("strength_not_available", "Zachter of harder kan alleen bij Pop & Bang zonder "
@@ -816,7 +818,7 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
             f"Geen andere versie van {profile_label(profile_name)} voor dit bestand: de volgende voorbeelden geven "
             "precies dezelfde tune als een eerdere versie of veranderen veel meer (mogelijk met een stage-tune erin).")
     if strength is not None:
-        result = scale_result(data, result, POP_FACTORS[strength], f"Pop & Bang {strength}")
+        result = scale_result(data, result, strength, f"Pop & Bang {strength_label(strength)}")
         changed = _changed_bytes(data, result.output)
     result.identity = dict(result.identity, source=source_of(result),
                            tune_sha256=hashlib.sha256(result.output).hexdigest(), changed_bytes=changed)

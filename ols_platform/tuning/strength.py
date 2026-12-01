@@ -32,7 +32,23 @@ from .learn import _roughness, _words
 from .maps import EMISSION_PARTS
 from .ols_versions import profile_label, split_strength
 
-POP_FACTORS = {"zachter": 0.6, "harder": 1.3}
+# Pop & Bang: every press of Harder/Zachter is one step of 15 % of the real tune's change,
+# from 25 % (still pops, very mild) up to at most twice the real tune.
+POP_STEP = 0.15
+POP_MIN = 0.25
+POP_MAX = 2.0
+
+
+def pop_factor(level: int) -> float:
+    """Factor after ``level`` presses (negative: softer)."""
+
+    return round(min(POP_MAX, max(POP_MIN, 1 + POP_STEP * level)), 3)
+
+
+def strength_label(factor: float) -> str:
+    """'sterkte 130%' - how strong compared with the real tune."""
+
+    return f"sterkte {round(factor * 100)}%"
 # Wider search for a TEST tune (normal: 0.70). On hidden real tunes (practice, library af8d28f8) transfers
 # from 50-70 % similar examples moved 86 % of shared cells the same way as the real tune (99 % above 70 %).
 TEST_MIN_SIMILARITY = 0.5

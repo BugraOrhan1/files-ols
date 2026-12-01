@@ -130,6 +130,36 @@ class AppTests(unittest.TestCase):
             window.set_checksum_choice(False)
         self.assertEqual(contract_for(self.store.contracts(), "SYNECU-77|65536")["contract"], "UNKNOWN")
 
+    def test_pops_harder_or_softer_one_press_at_a_time(self):
+        from unittest import mock
+
+        pair = make_pair(1, profile="pop_bang")
+        self.store.install(build_package([pair, make_pair(2, scale=0.95, profile="pop_bang")]))
+        self.app.reload_package()
+        with mock.patch("tkinter.messagebox.askyesno", return_value=True):
+            original = self.root_dir / "pops.bin"
+            original.write_bytes(pair.original)
+            self.app.set_original(original)
+            self.app.confirm_checksum()
+        self.assertEqual(self.app._profile_key(), "pop_bang")
+        self.assertTrue(self.app.strength_box.winfo_manager())  # shown for pops
+        self.assertIn("Vmax (TEST)", self.app.profile_box["values"])
+        self.assertEqual(self.app.result.output, pair.tuned)
+        self.app.change_strength(1)
+        self.assertEqual(self.app.strength_var.get(), "sterkte 115%")
+        harder = self.app.result.output
+        self.assertNotEqual(harder, pair.tuned)
+        for _ in range(10):
+            self.app.change_strength(1)
+        self.assertEqual(self.app.strength_var.get(), "sterkte 200%")
+        self.assertEqual(str(self.app.harder_button["state"]), "disabled")
+        self.app.change_strength(-1)
+        self.assertEqual(self.app.strength_var.get(), "sterkte 190%")
+        self.assertIn("_sterkte190_", self.app.make_bin(ask_path=False).name)
+        self.app.set_original(original)  # a new file starts at the real tune
+        self.assertEqual(self.app.strength_var.get(), "sterkte 100%")
+        self.assertEqual(self.app.result.output, pair.tuned)
+
     def test_recognition_contract_and_export_flow(self):
         pair = make_pair(1)
         self.store.install(build_package([pair, make_pair(2, scale=0.95)]))

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ols_platform.tuning import generate as g  # noqa: E402
 from ols_platform.tuning.app import test_choices  # noqa: E402
-from ols_platform.tuning.strength import scale  # noqa: E402
+from ols_platform.tuning.strength import pop_factor, scale  # noqa: E402
 
 TABLE = 0x40
 STOCK = [1000 + 10 * i for i in range(8)]
@@ -81,18 +81,26 @@ class GenerateTests(unittest.TestCase):
             return g.generate(ORIGINAL, profile, None, **kw), calls
 
     def test_softer_and_harder_pops(self):
-        out, _ = self.run_generate([result(TUNED)], strength="zachter")
-        self.assertEqual(cells(out.output), [v + 60 for v in STOCK])
-        self.assertEqual(out.identity["strength"], 0.6)
-        self.assertIn("40% minder", out.notes[-1] if "minder" in out.notes[-1] else " ".join(out.notes))
-        out, _ = self.run_generate([result(TUNED)], strength="harder")
+        out, _ = self.run_generate([result(TUNED)], strength=pop_factor(-2))
+        self.assertEqual(cells(out.output), [v + 70 for v in STOCK])
+        self.assertEqual(out.identity["strength"], 0.7)
+        self.assertTrue(any("sterkte 70%" in n and "30% minder" in n for n in out.notes))
+        out, _ = self.run_generate([result(TUNED)], strength=pop_factor(2))
         self.assertEqual(cells(out.output), [v + 130 for v in STOCK])
         self.assertTrue(any("niet bewezen" in n for n in out.notes))
+        out, _ = self.run_generate([result(TUNED)], strength=1.0)
+        self.assertEqual(out.output, TUNED)  # 100 %: the real tune itself
+
+    def test_every_press_is_one_step_within_limits(self):
+        self.assertEqual([pop_factor(n) for n in (-9, -5, -1, 0, 1, 2, 6, 7, 20)],
+                         [0.25, 0.25, 0.85, 1.0, 1.15, 1.3, 1.9, 2.0, 2.0])
+        with self.assertRaises(ValueError):
+            self.run_generate([result(TUNED)], strength=3.0)
 
     def test_strength_only_for_pop_bang_alone(self):
         for profile in ("stage1", "stage1+pop_bang"):
             with self.assertRaises(g.GenerationRejected) as ctx:
-                self.run_generate([result(TUNED, profile)], profile=profile, strength="harder")
+                self.run_generate([result(TUNED, profile)], profile=profile, strength=1.3)
             self.assertEqual(ctx.exception.code, "strength_not_available")
 
     def test_test_tune_is_a_wider_search_and_labelled(self):
