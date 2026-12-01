@@ -54,6 +54,30 @@ CREATE TABLE IF NOT EXISTS practice (
     tested_at TEXT NOT NULL
 );
 """
+# ``practice`` holds the latest result per example (stats and floors use it). A new library
+# version re-tests every example and replaced the previous version's result, so whether the
+# new version tunes the same hidden examples better or worse was lost. ``practice_history``
+# keeps one result per example per library version.
+HISTORY_COLUMNS = ("pair_id", "package_id", "version", "family_key", "profile", "status", "code",
+                   "same_variant", "similarity", "score", "direction_agreement", "tested_at")
+HISTORY_SCHEMA = """
+CREATE TABLE IF NOT EXISTS practice_history (
+    pair_id TEXT NOT NULL,
+    package_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    family_key TEXT NOT NULL,
+    profile TEXT NOT NULL,
+    status TEXT NOT NULL,
+    code TEXT,
+    same_variant INTEGER,
+    similarity REAL,
+    score REAL,
+    direction_agreement REAL,
+    tested_at TEXT NOT NULL,
+    PRIMARY KEY (pair_id, package_id, version)
+);
+CREATE INDEX IF NOT EXISTS practice_history_package ON practice_history(package_id, version);
+"""
 # Added in practice version 2; older databases get them through ALTER TABLE.
 PLACEMENT_COLUMNS = ("placement_precision", "placement_recall", "direction_agreement")
 
@@ -63,7 +87,50 @@ def _ensure_columns(db: sqlite3.Connection) -> None:
     for column in PLACEMENT_COLUMNS:
         if column not in have:
             db.execute(f"ALTER TABLE practice ADD COLUMN {column} REAL")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='practice_history'").fetchone():
+        db.executescript(HISTORY_SCHEMA)
+        # results tested before the history existed are kept as the first entries
+        columns = ",".join(HISTORY_COLUMNS)
+        db.execute(f"INSERT OR IGNORE INTO practice_history({columns}) SELECT {columns} FROM practice")
     db.commit()
+
+
+def compare_versions(db: sqlite3.Connection, new_package: str, version: int = PRACTICE_VERSION) -> dict[str, Any] | None:
+    """The same hidden examples tuned by the previous library version and by ``new_package``:
+    the previous version is the one with the most examples in common."""
+
+    row = db.execute(
+        "SELECT o.package_id, COUNT(*) AS n FROM practice_history o JOIN practice_history n "
+        "ON n.pair_id=o.pair_id AND n.version=o.version WHERE n.package_id=? AND o.package_id<>? "
+        "AND n.version=? GROUP BY o.package_id ORDER BY n DESC LIMIT 1",
+        (new_package, new_package, version)).fetchone()
+    if row is None:
+        return None
+    old_package = row[0]
+    result = {"previous": old_package, "tests": 0, "good_before": 0, "good_after": 0,
+              "made_before": 0, "made_after": 0, "better": 0, "worse": 0}
+    for s0, sc0, s1, sc1 in db.execute(
+            "SELECT o.status, o.score, n.status, n.score FROM practice_history o JOIN practice_history n "
+            "ON n.pair_id=o.pair_id AND n.version=o.version WHERE n.package_id=? AND o.package_id=? AND n.version=?",
+            (new_package, old_package, version)):
+        before, after = (sc0 or 0.0) if s0 == "ok" else 0.0, (sc1 or 0.0) if s1 == "ok" else 0.0
+        result["tests"] += 1
+        result["good_before"] += before >= GOOD_SCORE
+        result["good_after"] += after >= GOOD_SCORE
+        result["made_before"] += s0 == "ok"
+        result["made_after"] += s1 == "ok"
+        result["better"] += after > before + 0.01
+        result["worse"] += after < before - 0.01
+    return result
+
+
+def comparison_line(result: dict[str, Any] | None) -> str | None:
+    if not result or not result["tests"]:
+        return None
+    return (f"Vergeleken met de vorige bibliotheekversie, op dezelfde {result['tests']} verborgen tunes: "
+            f"≥99% gelijk {result['good_before']} → {result['good_after']}, "
+            f"gemaakt {result['made_before']} → {result['made_after']}; "
+            f"{result['better']} beter, {result['worse']} slechter.")
 
 
 def _now() -> str:
@@ -266,6 +333,11 @@ def run_practice(library, *, max_tests: int | None = None, workers: int | None =
              res.get("same_variant"), res.get("similarity"), res.get("coverage"), res.get("real_changed"),
              res.get("reproduced"), res.get("unexpected"), res.get("score"), res.get("seconds"), _now(),
              res.get("placement_precision"), res.get("placement_recall"), res.get("direction_agreement")))
+        db.execute(
+            f"INSERT OR REPLACE INTO practice_history({','.join(HISTORY_COLUMNS)}) VALUES({','.join('?' * len(HISTORY_COLUMNS))})",
+            (res["pair_id"], package.package_id, PRACTICE_VERSION, res["family_key"], res["profile"], res["status"],
+             res.get("code"), res.get("same_variant"), res.get("similarity"), res.get("score"),
+             res.get("direction_agreement"), _now()))
         db.commit()
         tested += 1
         if on_test:
@@ -300,7 +372,11 @@ def run_practice(library, *, max_tests: int | None = None, workers: int | None =
     if tested < total:
         say(f"Oefenen: {tested} van {total} getest; de rest volgt in een volgende ronde.")
     say(f"Oefenen: {tested} getest. " + summary_line(stats))
-    return {"tested": tested, "remaining": total - tested, "stats": stats}
+    comparison = compare_versions(db, package.package_id)
+    line = comparison_line(comparison)
+    if line:
+        say(line)
+    return {"tested": tested, "remaining": total - tested, "stats": stats, "comparison": comparison}
 
 
 def _floor(results: list[tuple[float, float]]) -> float | None:

@@ -181,7 +181,38 @@ class PracticeTests(unittest.TestCase):
             self.assertEqual(again["tested"], 0)  # resumable: nothing tested twice for the same version
             stats = read_stats(store.root)
             self.assertEqual(stats["total_good"], 16)
+            history = library.db.execute("SELECT COUNT(*) FROM practice_history").fetchone()[0]
+            self.assertEqual(history, 16)  # every result is also kept per library version
             library.close()
+
+    def test_results_are_kept_per_library_version_and_compared(self):
+        import sqlite3
+
+        from ols_platform.tuning.practice import (PRACTICE_VERSION, SCHEMA, _ensure_columns, compare_versions,
+                                                  comparison_line)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db = sqlite3.connect(Path(tmp) / "x.sqlite3")
+            db.executescript(SCHEMA)
+            # a database from before the history: its results become the first history entries
+            for i, score in enumerate((1.0, 0.5, 0.2)):
+                db.execute("INSERT INTO practice(pair_id,package_id,version,family_key,profile,status,score,tested_at) "
+                           "VALUES(?, 'oud', ?, 'ECU|1', 'stage1', 'ok', ?, 'x')", (f"p{i}", PRACTICE_VERSION, score))
+            db.execute("INSERT INTO practice(pair_id,package_id,version,family_key,profile,status,score,tested_at) "
+                       "VALUES('p3', 'oud', ?, 'ECU|1', 'stage1', 'rejected', NULL, 'x')", (PRACTICE_VERSION,))
+            db.commit()
+            _ensure_columns(db)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM practice_history").fetchone()[0], 4)
+            for pair_id, status, score in (("p0", "ok", 1.0), ("p1", "ok", 0.995), ("p2", "ok", 0.1),
+                                           ("p3", "ok", 0.6), ("p9", "ok", 1.0)):
+                db.execute("INSERT INTO practice_history(pair_id,package_id,version,family_key,profile,status,score,"
+                           "tested_at) VALUES(?, 'nieuw', ?, 'ECU|1', 'stage1', ?, ?, 'x')",
+                           (pair_id, PRACTICE_VERSION, status, score))
+            result = compare_versions(db, "nieuw")
+            db.close()
+            self.assertEqual(result, {"previous": "oud", "tests": 4, "good_before": 1, "good_after": 2,
+                                      "made_before": 3, "made_after": 4, "better": 2, "worse": 1})
+            self.assertIn("dezelfde 4 verborgen tunes: ≥99% gelijk 1 → 2", comparison_line(result))
 
     def test_learned_floor_blocks_unreliable_similarity(self):
         import sqlite3
