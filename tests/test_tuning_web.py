@@ -79,6 +79,44 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 400)
 
 
+class SameAsAppTests(unittest.TestCase):
+    """Versions, 'Nieuwe versie' and the bench/boot warning, as in the app."""
+
+    def setUp(self):
+        from test_tuning_new_version import other_tune, pair_of
+
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.pair = make_pair(1)
+        self.second = pair_of(self.pair, self.pair.original, other_tune(self.pair.original), 50)
+        store = PackageStore(root / "store")
+        store.install(build_package([self.pair, self.second]))
+        package = store.load_active()
+        store.set_contract(tuned_family(store, self.pair), "FLASH_TOOL_CORRECTS_ON_WRITE", "test: flashprogramma corrigeert")
+        options = {"min_similarity": 0.7, "min_coverage": 1.0, "family_floor": {}}
+        self.service = TuneService(store, lambda: package, lambda hint: dict(options, hint=hint), lambda: root / "uit")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_versions_new_version_and_bench_warning(self):
+        opened = self.service.recognise("klant_Bench_NR.bin", self.pair.original)
+        labels = [c["label"] for c in opened["choices"]]
+        self.assertEqual(sum("– versie:" in label for label in labels), 2)  # both versions of this original
+        first = self.service.tune(opened["token"], "stage1", 0)
+        self.assertTrue(first["text"].startswith("LET OP – Bench-uitlezing"))
+        version_one = self.service._session(opened["token"])["result"].output
+        second = self.service.new_version(opened["token"], "stage1", 0)
+        self.assertEqual((second["version"], second["title"]), (2, "Versie 2 – Klaar om te maken"))
+        self.assertIn("VERSIE 2", second["text"])
+        name, data = self.service.make_bin(opened["token"])
+        self.assertIn("_v2_", name)
+        self.assertEqual({version_one, data}, {self.pair.tuned, self.second.tuned})  # two different real tunes
+        third = self.service.new_version(opened["token"], "stage1", 0)
+        self.assertTrue(third["keep"])
+        self.assertEqual(third["title"], "Geen versie 3")
+
+
 def tuned_family(store, pair) -> str:
     package = store.load_active()
     return next(f["family_key"] for f in package["families"])

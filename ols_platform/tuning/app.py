@@ -267,6 +267,71 @@ BACKUP_CHECKSUM_NOTE = (
     "start.")
 
 
+def result_lines(result, original: bytes | None, path: Path | None, stats: dict, damos: list) -> list[str]:
+    """Everything the user reads about a prepared tune (app window and web page alike).
+    Damos map names are also added to the result's notes, so they end up in the report."""
+
+    lines = [EVIDENCE_LABELS.get(result.evidence_level, result.evidence_level)]
+    lines.extend(result.notes)
+    if original is not None:
+        from .export import overview_note
+
+        overview = overview_note(original, result.output)
+        if overview:
+            lines.append(overview)
+    lines.append(f"Tuning: {profile_label(result.profile)}  ·  ECU: {result.identity['family']}  ·  "
+                 f"{len(result.changes)} gebieden worden aangepast.")
+    practice = family_line(stats, result.family_key)
+    if practice:
+        lines.append(practice)
+    mode = read_mode(path)
+    if mode in ("bench", "boot"):
+        lines.insert(0, BACKUP_CHECKSUM_NOTE.format(mode=mode.capitalize()))
+    if damos and original is not None:
+        from .damos import note as damos_note
+
+        named = damos_note(original, [(c["start"], c["end"]) for c in result.changes], damos)
+        if named and named not in result.notes:
+            result.notes.append(named)  # also in the report
+            lines.append(named)
+    return lines
+
+
+def bin_name(stem: str, result, version: int = 1) -> str:
+    """File name of a tuned BIN: tuning, strength, TEST, version and the first bytes of its hash."""
+
+    tag = "".join(ch if ch.isalnum() else "-" for ch in profile_label(result.profile)).strip("-")
+    strength = result.identity.get("strength")
+    if strength:
+        tag += f"_sterkte{round(strength * 100)}"
+    if result.evidence_level == "TEST":
+        tag += "_TEST"
+    suffix = f"_v{version}" if version > 1 else ""
+    return f"{stem}_{tag}{suffix}_{result.output_sha256[:8]}.bin".replace("--", "-")
+
+
+def version_choices(versions: list[dict]) -> dict[str, str]:
+    """Label -> profile@pair for every separate version of this exact original
+    (e.g. two kinds of pop & bang), shown under the tuning they belong to."""
+
+    several = [v for v in versions if sum(w["profile"] == v["profile"] for w in versions) > 1]
+    out: dict[str, str] = {}
+    for v in several:
+        label = f"   {profile_label(v['profile'])} – versie: {v['name'][:70]}"
+        number = 2
+        while label in out:  # two versions with the same name stay two choices
+            label = f"   {profile_label(v['profile'])} – versie: {v['name'][:70]} ({number})"
+            number += 1
+        out[label] = f"{v['profile']}@{v['pair_id']}"
+    return out
+
+
+def new_version_note(number: int) -> str:
+    return (f"VERSIE {number}: een andere echte tune uit de bibliotheek dan versie 1"
+            f"{'' if number == 2 else f' t/m {number - 1}'} (ander voorbeeld, andere bytes). Niet verzonnen; "
+            "controleer hem zoals altijd voor het flashen.")
+
+
 def _card(parent, number: int, title: str, hint: str = ""):
     """A white card with a numbered badge; returns the frame for its content."""
 
@@ -803,10 +868,7 @@ class TunerApp:
             for p in test_choices(profiles):
                 self.profile_map[profile_label(p) + TEST_SUFFIX] = p
             # every separate version of this exact original (e.g. two kinds of pop & bang)
-            several = [v for v in versions if sum(w["profile"] == v["profile"] for w in versions) > 1]
-            for v in several:
-                self.profile_map[f"   {profile_label(v['profile'])} – versie: {v['name'][:70]}"] = \
-                    f"{v['profile']}@{v['pair_id']}"
+            self.profile_map.update(version_choices(versions))
             self.profile_box.configure(values=list(self.profile_map))
             choice = previous if previous in profiles else ("stage1" if "stage1" in profiles else profiles[0])
             label = profile_label(choice)
@@ -882,9 +944,7 @@ class TunerApp:
             record["avoid"] |= versions_avoid(result)
             record["count"] = number
             self.version = number
-            result.notes.insert(1, f"VERSIE {number}: een andere echte tune uit de bibliotheek dan "
-                                   f"versie 1{'' if number == 2 else f' t/m {number - 1}'} (ander voorbeeld, andere "
-                                   "bytes). Niet verzonnen; controleer hem zoals altijd voor het flashen.")
+            result.notes.insert(1, new_version_note(number))
             self._show_result(result)
 
         self._run(f"Versie {number} van {profile_label(profile)} wordt gezocht…", work, done)
@@ -895,30 +955,8 @@ class TunerApp:
         self.log.info("Klaar om te maken: %s, %s, %d gebieden, bewijs %s, checksumcontract %s",
                       result.profile, result.family_key, len(result.changes), result.evidence_level,
                       result.integrity["contract"])
-        lines = [EVIDENCE_LABELS.get(result.evidence_level, result.evidence_level)]
-        lines.extend(result.notes)
-        if self.original is not None:
-            from .export import overview_note
-
-            overview = overview_note(self.original.read_bytes(), result.output)
-            if overview:
-                lines.append(overview)
-        lines.append(f"Tuning: {profile_label(result.profile)}  ·  ECU: {result.identity['family']}  ·  "
-                     f"{len(result.changes)} gebieden worden aangepast.")
-        practice = family_line(self._stats, result.family_key)
-        if practice:
-            lines.append(practice)
-        mode = read_mode(self.original)
-        if mode in ("bench", "boot"):
-            lines.insert(0, BACKUP_CHECKSUM_NOTE.format(mode=mode.capitalize()))
-        if self._damos and self.original is not None:
-            from .damos import note as damos_note
-
-            named = damos_note(self.original.read_bytes(), [(c["start"], c["end"]) for c in result.changes],
-                               self._damos)
-            if named and named not in result.notes:
-                result.notes.append(named)  # also in the report
-                lines.append(named)
+        lines = result_lines(result, self.original.read_bytes() if self.original is not None else None,
+                             self.original, self._stats, self._damos)
         if not result.integrity["ready_for_use"]:
             if "checksum_correction" in result.integrity:
                 lines.append("De app heeft de ME7-checksums zelf gecorrigeerd en gecontroleerd. Klik op 'Checksum "
@@ -973,14 +1011,7 @@ class TunerApp:
             return None
         result = self.result
         output_dir = Path(self.settings.data["output_dir"])
-        tag = "".join(ch if ch.isalnum() else "-" for ch in profile_label(result.profile)).strip("-")
-        strength = result.identity.get("strength")
-        if strength:
-            tag += f"_sterkte{round(strength * 100)}"
-        if result.evidence_level == "TEST":
-            tag += "_TEST"
-        version = f"_v{self.version}" if self.version > 1 else ""
-        name = f"{self.original.stem}_{tag}{version}_{result.output_sha256[:8]}.bin".replace("--", "-")
+        name = bin_name(self.original.stem, result, self.version)
         if ask_path:
             from tkinter import filedialog
 
@@ -1072,7 +1103,8 @@ class TunerApp:
             return dict(self._transfer_options(), hint=hint)
 
         service = TuneService(self.store, lambda: self.package, options,
-                              lambda: Path(self.settings.data["output_dir"]), self.log)
+                              lambda: Path(self.settings.data["output_dir"]), self.log,
+                              stats=lambda: self._stats, damos=lambda: self._damos)
         web = WebServer(service, port=int(self.settings.data.get("server_port", 8765)))
         try:
             addresses = web.start()
