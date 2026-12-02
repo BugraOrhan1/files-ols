@@ -13,7 +13,9 @@ real tune, so limiters (rev limit, Vmax) and on/off switches never move.
 A TEST tune is made when the library cannot prove the asked tune for this
 file: a wider search for an example (lower similarity, at least
 ``TEST_MIN_COVERAGE`` of its changes placed). It is always labelled TEST and
-must be tried on the car first.
+must be tried on the car first. When even that finds no example, the
+damos TEST (``damos_test``) may still make one by map name, from tunes of
+other software of the same ECU type.
 
 Stage 2 is never made by raising Stage 1 further: in 22,800 maps that both
 Stage 1 and Stage 2 of the same project change, Stage 2 goes further than
@@ -196,6 +198,14 @@ def make_test(data: bytes, profile_name: str, package, contracts, refused, optio
                 or exc.code.startswith("input_"):
             raise
         wide_refusal = exc
+    try:  # last try: by map name through the damos (other software of the same ECU type)
+        from .damos_test import as_result
+
+        by_name = as_result(data, profile_name, package, contracts, refused)
+    except Exception:  # damos are optional: never worse than the plain refusal
+        by_name = None
+    if by_name is not None:
+        return by_name
     why = wide_refusal.message.rpartition("Overzetten: ")[2]
     raise GenerationRejected(refused.code, f"{refused.message} Ook een TEST kan niet: ruimer gezocht (vanaf "
                              f"{wider['min_similarity']:.0%} gelijk) is er geen bruikbaar voorbeeld. {why}".rstrip(),
