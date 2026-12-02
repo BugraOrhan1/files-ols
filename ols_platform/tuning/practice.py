@@ -15,7 +15,9 @@ ECU family they give
 
 from __future__ import annotations
 
+import os
 import sqlite3
+import sys
 import threading
 import time
 from collections import defaultdict
@@ -241,6 +243,7 @@ def _init_worker(store_root: str, package_path: str) -> None:
 
     _WORKER["root"] = Path(store_root)
     _WORKER["package"] = read_package(Path(package_path))
+    _WORKER["key"] = (str(store_root), str(package_path))
 
 
 def practice_pair(task: dict[str, Any]) -> dict[str, Any]:
@@ -250,7 +253,7 @@ def practice_pair(task: dict[str, Any]) -> dict[str, Any]:
     from .library import load_pair
     from .transfer import transfer
 
-    if not _WORKER:
+    if _WORKER.get("key") != (str(task["store_root"]), str(task["package_path"])):  # never another library's
         _init_worker(task["store_root"], task["package_path"])
     started = time.monotonic()
     pair = load_pair(_WORKER["root"], task["pair_id"])
@@ -280,6 +283,45 @@ def practice_pair(task: dict[str, Any]) -> dict[str, Any]:
         result["same_variant"] = int(result["donor_variant_key"] == pair.variant_key)
     result["seconds"] = round(time.monotonic() - started, 2)
     return result
+
+
+WORKER_GB = 10.0   # one practice worker holds the whole library (~10 GB measured on 3 Dec 2026)
+KEEP_FREE_GB = 16.0  # the app/server (~8 GB) and Windows must keep working while practising
+
+
+def total_memory_gb() -> float | None:
+    if sys.platform != "win32":
+        try:
+            return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+        except (ValueError, OSError, AttributeError):
+            return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    status = Status()
+    status.dwLength = ctypes.sizeof(Status)
+    try:
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None
+    except Exception:
+        return None
+    return status.ullTotalPhys / 2**30
+
+
+def practice_workers(cpu_workers: int, memory_gb: float | None) -> int:
+    """As many practice workers as fit in memory next to the app: four workers of
+    ~10 GB on a 32 GB pc left nothing for the server, which then took minutes
+    per file (3 Dec 2026)."""
+
+    if memory_gb is None:
+        return 1
+    return max(1, min(cpu_workers, int((memory_gb - KEEP_FREE_GB) // WORKER_GB)))
 
 
 def run_practice(library, *, max_tests: int | None = None, workers: int | None = None,
@@ -313,7 +355,10 @@ def run_practice(library, *, max_tests: int | None = None, workers: int | None =
         todo = todo[:max_tests]
     total = len(todo)
     say(f"Oefenen: {total} voorbeelden te testen (elk verborgen en opnieuw getuned uit de rest).")
-    workers = default_workers() if workers is None else workers
+    # one worker chosen for memory still runs in its own process: the library (~10 GB) is freed after
+    # practising instead of staying in the learner while it scans
+    serial = workers is not None and workers <= 1
+    workers = practice_workers(workers or default_workers(), total_memory_gb())
     tasks = iter([{"pair_id": r["pair_id"], "profile": r["profile"], "exclude": sorted(hidden[r["pair_id"]]),
                    "store_root": str(library.root), "package_path": str(package_path)} for r in todo])
     tested = 0
@@ -345,7 +390,7 @@ def run_practice(library, *, max_tests: int | None = None, workers: int | None =
         if tested % 25 == 0:
             write_stats(library.root, db, package.package_id)
 
-    if workers <= 1:
+    if serial:
         for task in tasks:
             if stopped():
                 break

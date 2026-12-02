@@ -56,9 +56,19 @@ class ServerTests(unittest.TestCase):
         with urllib.request.urlopen(self.base + "/", timeout=10) as response:
             self.assertIn("OLS Tuner", response.read().decode())
         opened = self.post("/api/open", self.pair.original, {"X-File-Name": "klant%20auto.bin"})
-        self.assertIn("stage1", [c["profile"] for c in opened["choices"]])
-        self.assertIn("Stage 2 (TEST)", [c["label"] for c in opened["choices"]])
+        self.assertIn("stage1", [c["profile"] for c in opened["candidates"]])
+        self.assertIn("Stage 2 (TEST)", [c["label"] for c in opened["candidates"]])
         token = opened["token"]
+        # every candidate is made first; the page lists only what worked
+        checked = {c["profile"]: self.post("/api/check", json.dumps({"token": token, "profile": c["profile"]}).encode())
+                   for c in opened["candidates"]}
+        self.assertTrue(checked["stage1"]["ok"])
+        self.assertFalse(checked["stage2"]["ok"])  # no Stage 2 example of any kind: not offered
+        self.assertTrue(checked["stage2"]["reason"])
+        self.assertNotIn("pop_bang+vmax", checked)
+        page = urllib.request.urlopen(self.base + "/", timeout=10).read().decode()
+        self.assertIn("/api/check", page)
+        self.assertNotIn("kan niet getuned worden", page)
         tuned = self.post("/api/tune", json.dumps({"token": token, "profile": "stage1", "level": 0}).encode())
         self.assertTrue(tuned["ok"])
         self.assertFalse(tuned["ready"])  # checksum rule only in the app on this PC
@@ -137,7 +147,7 @@ class SameAsAppTests(unittest.TestCase):
 
     def test_versions_new_version_and_bench_warning(self):
         opened = self.service.recognise("klant_Bench_NR.bin", self.pair.original)
-        labels = [c["label"] for c in opened["choices"]]
+        labels = [c["label"] for c in opened["candidates"]]
         self.assertEqual(sum("– versie:" in label for label in labels), 2)  # both versions of this original
         first = self.service.tune(opened["token"], "stage1", 0)
         self.assertTrue(first["text"].startswith("LET OP – Bench-uitlezing"))
@@ -170,11 +180,10 @@ class UnknownCarTests(unittest.TestCase):
             opened = service.recognise("onbekende auto.bin", unknown)
             self.assertEqual(opened["ecu"], "onbekend")
             self.assertTrue(opened["notice"])
-            labels = [c["label"] for c in opened["choices"]]
+            labels = [c["label"] for c in opened["candidates"]]
             self.assertEqual(labels[:3], ["Stage 1 (TEST)", "Stage 2 (TEST)", "Pop & Bang (TEST)"])
-            self.assertEqual(opened["default"], "stage1")
-            answer = service.tune(opened["token"], "stage1", 0)
-            self.assertFalse(answer["ok"])  # no example at all: nothing is invented
+            answer = service.check(opened["token"], "stage1")
+            self.assertFalse(answer["ok"])  # no example at all: nothing is invented, and it is not offered
             self.assertIn("Ook een TEST kan niet", answer["text"])
             with self.assertRaises(LookupError):
                 service.recognise("versleuteld.bin", bytes(range(256)) * 256)

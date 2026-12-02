@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
+from .choices import label_of, short_reason, try_choice
 from .ols_versions import profile_label
 
 PORT = 8765
@@ -113,7 +114,9 @@ class TuneService:
         return session
 
     def recognise(self, name: str, data: bytes) -> dict[str, Any]:
-        from .app import test_choices, unknown_file_choices, version_choices
+        from .app import test_choices, unknown_file_choices
+        from .choices import candidates
+        from .generate import GenerationRejected
         from .exact import known_versions
         from .generate import GenerationRejected, available_profiles
 
@@ -138,15 +141,39 @@ class TuneService:
                     raise LookupError(exc.message) from exc
                 # nothing of this car in the library: TEST choices only (the widest search, or why not)
                 family, profiles, versions, notice = None, [], [], exc.message
-        choices = [{"profile": p, "label": profile_label(p)} for p in profiles]
-        choices += [{"profile": p, "label": label} for label, p in version_choices(versions).items()]
-        choices += [{"profile": p, "label": profile_label(p) + " (TEST)"} for p in test_choices(profiles)]
+        # only candidates: the page asks /api/check for each and shows a tuning only once it was made
+        found = candidates(profiles, versions, test_choices(profiles) if family is not None else
+                           unknown_file_choices(GenerationRejected("no_family", "")))
         token = secrets.token_urlsafe(18)
-        self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {}}
-        return {"token": token, "name": safe, "size": len(data), "choices": choices,
+        self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
+                                "candidates": dict(found), "checked": {}}
+        return {"token": token, "name": safe, "size": len(data),
+                "candidates": [{"profile": p, "label": label} for p, label in found],
                 "ecu": (family or {}).get("ecu_type") or (family or {}).get("family_key") or "onbekend",
-                "default": "stage1" if "stage1" in profiles else (profiles or [choices[0]["profile"]])[0],
                 "notice": notice}
+
+    def check(self, token: str, profile: str) -> dict[str, Any]:
+        """Make one candidate tuning; the page offers it only when this works. The
+        made tune is kept, so choosing it afterwards is instant."""
+
+        session = self._session(token)
+        label = session["candidates"].get(profile)
+        if label is None:
+            raise LookupError("Deze tuning hoort niet bij dit bestand.")
+        if session.get("edited"):
+            return {"ok": False, "profile": profile, "label": label, "reason": short_reason(session["edited"]),
+                    "text": session["edited"], "edited": True}
+        result, why = try_choice(lambda p: self._prepare(session, p, 0)[0], profile)
+        if result is None:
+            if why.startswith("EDITED:"):
+                session["edited"] = why.removeprefix("EDITED:")
+                session["checked"] = {}
+            edited = why.startswith("EDITED:")
+            why = why.removeprefix("EDITED:")
+            return {"ok": False, "profile": profile, "label": label, "reason": short_reason(why), "text": why,
+                    "edited": edited}
+        session["checked"][profile] = result
+        return {"ok": True, "profile": profile, "label": label_of(label, result), "evidence": result.evidence_level}
 
     def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
         from .generate import generate
@@ -201,11 +228,17 @@ class TuneService:
 
         session = self._session(token)
         try:
-            result, pops, factor, data = self._prepare(session, profile, level)
+            made = session.get("checked", {}).get(profile) if level == 0 else None
+            if made is not None and made.integrity["ready_for_use"]:  # else the checksum rule may be known now  # already made while checking which tunings work
+                pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
+                result, factor, data = made, 1.0, session["path"].read_bytes()
+            else:
+                result, pops, factor, data = self._prepare(session, profile, level)
         except GenerationRejected as exc:
             session.pop("result", None)
             pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
-            return {"ok": False, "title": "Dit bestand kan niet getuned worden", "text": exc.message,
+            title = "Deze sterkte lukt niet voor dit bestand" if level else "Deze tuning lukt niet voor dit bestand"
+            return {"ok": False, "title": title, "text": exc.message,
                     "pops": pops, "strength": strength_label(pop_factor(level) if pops else 1.0)}
         session["versions"][(profile, factor)] = {"avoid": versions_avoid(result), "count": 1}
         session["profile"], session["level"] = profile, level
@@ -252,6 +285,7 @@ class TuneService:
                                 f"Bevestigd door gebruiker via de webpagina voor ECU {ecu}")
         if self.log:
             self.log.info("Web: checksumcontract vastgelegd voor %s", family)
+        session["checked"] = {}  # made before the rule was known: make them again with it
         version = session.get("version", 1)
         answer = self.tune(token, session.get("profile", result.profile), int(session.get("level", 0)))
         if version > 1 and answer.get("ok"):
@@ -428,6 +462,9 @@ class _Handler(BaseHTTPRequestHandler):
                 ask = json.loads(body or b"{}")
                 act = self.service.confirm_checksum if url.path == "/api/checksum" else self.service.explain
                 self._json(act(str(ask.get("token", ""))))
+            elif url.path == "/api/check":
+                ask = json.loads(body or b"{}")
+                self._json(self.service.check(str(ask.get("token", "")), str(ask.get("profile", ""))))
             elif url.path in ("/api/tune", "/api/newversion"):
                 ask = json.loads(body or b"{}")
                 act = self.service.tune if url.path == "/api/tune" else self.service.new_version
@@ -501,7 +538,8 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <span id="fileinfo" class="muted"></span></div></div>
 <div class="card"><h2>2 · Tuning</h2><div class="row"><select id="profile" disabled></select>
 <span id="pops" class="row" hidden><button id="softer">Zachter</button><span id="strength">sterkte 100%</span><button id="harder">Harder</button></span></div>
-<div class="muted" style="margin-top:6px">Met (TEST) erachter: niet bewezen voor dit bestand, eerst op de auto testen.</div></div>
+<div id="checking" class="muted" style="margin-top:6px"></div>
+<div class="muted" style="margin-top:6px">Alleen tunings die voor dit bestand echt gemaakt zijn, staan in de lijst. Met (TEST) erachter: niet bewezen voor dit bestand, eerst op de auto testen.</div></div>
 <div class="card"><h2>3 · Getunde BIN</h2><div class="row"><button id="make" class="primary" disabled>Maak getunde BIN</button>
 <button id="checksum" hidden>Checksum vastleggen…</button>
 <button id="newversion" disabled title="Werkt de tune niet op de auto: een andere echte tune uit de bibliotheek">Nieuwe versie</button>
@@ -512,12 +550,12 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <button id="proposal" disabled title="Lijst om in WinOLS te controleren; geen flashbestand">Kaartvoorstel…</button></div></div>
 <div id="msg"></div>
 </main><script>
-let token=null, level=0, busy=false;
+let token=null, level=0, busy=false, openRun=0;
 const $=id=>document.getElementById(id);
 function show(kind,title,text){const m=$("msg");m.className=kind;m.style.display="block";m.innerHTML="";
  const b=document.createElement("b");b.textContent=title;m.appendChild(b);m.appendChild(document.createTextNode(text||""));}
 async function call(url,opts){const r=await fetch(url,opts);const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
-function setBusy(b){busy=b;$("profile").disabled=b||!token;$("softer").disabled=b;$("harder").disabled=b;
+function setBusy(b){busy=b;$("profile").disabled=b||!token||!$("profile").options.length;$("softer").disabled=b;$("harder").disabled=b;
  $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
  if(b){$("make").disabled=true;$("newversion").disabled=true;}}
 let ready=false, question=null;
@@ -529,9 +567,23 @@ async function download(url,okTitle,okText){const r=await fetch(url);
 $("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(true);show("info","Bestand wordt herkend…","");
  try{const j=await call("/api/open",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name)},body:await f.arrayBuffer()});
   token=j.token;level=0;$("report").disabled=true;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ECU ${j.ecu}`;
-  const s=$("profile");s.innerHTML="";for(const c of j.choices){const o=document.createElement("option");o.value=c.profile;o.textContent=c.label;s.appendChild(o);}
-  s.value=j.default;setBusy(false);await tune();}
+  const s=$("profile");s.innerHTML="";setBusy(false);s.disabled=true;
+  await checkAll(j);}
  catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
+async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.length;let first=true;
+ show("info","Beschikbare tunings worden gezocht…","Alleen tunings die voor dit bestand echt gemaakt kunnen worden, komen in de lijst.");
+ for(let i=0;i<n;i++){const c=j.candidates[i];if(run!==openRun)return;
+  $("checking").textContent=`Bezig met zoeken: ${i+1} van ${n}…`;
+  let a;try{a=await call("/api/check",{method:"POST",body:JSON.stringify({token,profile:c.profile})});}
+  catch(e){a={ok:false};}
+  if(!a.ok&&a.edited){s.innerHTML="";s.disabled=true;$("make").disabled=true;$("newversion").disabled=true;
+   $("checking").textContent="";$("pops").hidden=true;show("warn","Dit bestand is al getuned",a.text);return;}
+  if(run!==openRun)return;
+  if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label;s.appendChild(o);
+   if(first){first=false;s.value=a.profile;s.disabled=busy;await tune();}else if(!busy)s.disabled=false;}}
+ $("checking").textContent=first?"":`${s.options.length} tuning(s) beschikbaar voor dit bestand.`;
+ if(first){s.disabled=true;$("make").disabled=true;$("newversion").disabled=true;
+  show("warn","Geen tunings beschikbaar","Voor dit bestand heeft de bibliotheek geen tuning die zeker gemaakt kan worden.");}}
 $("profile").onchange=()=>{level=0;tune();};
 $("softer").onclick=()=>{level--;tune();};$("harder").onclick=()=>{level++;tune();};
 $("newversion").onclick=()=>tune("/api/newversion");

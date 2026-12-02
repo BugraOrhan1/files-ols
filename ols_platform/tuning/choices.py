@@ -1,0 +1,103 @@
+"""Which tunings really work for this file: every candidate is tried before it is offered.
+
+Before (3 Dec 2026) the list showed everything the library or the TEST fallback
+might do, and most choices then answered 'kan niet getuned worden'. Now a
+choice is only shown after the app made it for this file; the made result is
+kept, so clicking it is instant."""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from .ols_versions import profile_label
+
+TEST_SUFFIX = " (TEST)"
+
+
+def offered(profile: str) -> bool:
+    """Pop & bang is never offered together with Vmax: the user's rule (3 Dec 2026)
+    is pops on their own, Vmax only with a stage; a pops+Vmax file on top of a
+    stage tune would put Vmax in twice."""
+
+    parts = set(profile.partition("@")[0].split("+"))
+    return not {"pop_bang", "vmax"} <= parts
+
+
+def candidates(profiles: list[str], versions: list[dict], tests: list[str]) -> list[tuple[str, str]]:
+    """(profile, label) in the order they are tried: Stage 1 first, then the
+    proven tunings, every separate version, and last the TEST-only ones."""
+
+    from .app import version_choices
+
+    proven = sorted(profiles, key=lambda p: (p != "stage1", p != "stage2"))
+    out = [(p, profile_label(p)) for p in proven]
+    out += [(p, label) for label, p in version_choices(versions).items()]
+    out += [(p, profile_label(p) + TEST_SUFFIX) for p in tests if p not in profiles]
+    return [(p, label) for p, label in out if offered(p)]
+
+
+def label_of(label: str, result) -> str:
+    """The shown label says TEST whenever the made tune is one."""
+
+    if getattr(result, "evidence_level", None) == "TEST" and not label.endswith(TEST_SUFFIX):
+        return label + TEST_SUFFIX
+    return label
+
+
+def edited_note(no: list[tuple[str, str]]) -> str | None:
+    """When the file is already tuned: what was done to it (open the original)."""
+
+    for _label, why in no:
+        if why and why.startswith("EDITED:"):
+            return why[len("EDITED:"):]
+    return None
+
+
+def short_reason(message: str) -> str:
+    """The first sentence of a refusal, for the 'niet mogelijk' list."""
+
+    text = " ".join((message or "").removeprefix("EDITED:").split())
+    for stop in (". ", "; "):
+        if stop in text:
+            text = text.split(stop, 1)[0]
+    return text[:160]
+
+
+# the file itself is a tuned file (normal or bench read alike): say so and offer nothing, a tune on
+# top of a tune doubles it. 'possibly_tuned' is left out: often only other standard values.
+EDITED = ("already_tuned", "partially_tuned", "other_modification_present")
+
+
+def try_choice(make: Callable[[str], Any], profile: str) -> tuple[Any, str | None]:
+    """(result, None) when the tune can be made, else (None, why not)."""
+
+    from .generate import GenerationRejected
+
+    try:
+        return make(profile), None
+    except GenerationRejected as exc:
+        if exc.code in EDITED:  # the file itself is already tuned: worth saying when nothing can be made
+            return None, "EDITED:" + exc.message
+        return None, exc.message
+    except MemoryError:
+        return None, "Te weinig geheugen op de server-pc om dit nu te proberen."
+    except Exception as exc:  # a bug in one tuning must not hide the others
+        return None, f"Fout bij het maken: {exc}"
+
+
+def check_all(make: Callable[[str], Any], found: list[tuple[str, str]],
+              progress: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+    """Try every candidate. Returns {'ok': [(profile, label, result)], 'no': [(label, why)]}."""
+
+    ok, no = [], []
+    for number, (profile, label) in enumerate(found, 1):
+        if progress:
+            progress(number, len(found))
+        result, why = try_choice(make, profile)
+        if result is None:
+            no.append((label, why))
+            if why.startswith("EDITED:"):  # already tuned: nothing is offered on top of it
+                return {"ok": [], "no": no}
+        else:
+            ok.append((profile, label_of(label, result), result))
+    return {"ok": ok, "no": no}

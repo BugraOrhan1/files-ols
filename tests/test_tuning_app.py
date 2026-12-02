@@ -139,10 +139,9 @@ class AppTests(unittest.TestCase):
         unknown.write_bytes(bytes(random.Random(5).choice(b"\x00\x01\x02\x03\x80\x81\xff\xfe\x10\x11")
                                   for _ in range(70000)))
         self.app.set_original(unknown)
-        values = list(self.app.profile_box["values"])
-        self.assertEqual(values[:3], ["Stage 1 (TEST)", "Stage 2 (TEST)", "Pop & Bang (TEST)"])
-        self.assertEqual(self.app._profile_key(), "stage1")
-        self.assertIn("Ook een TEST kan niet", self.app.status_text)  # tried, nothing invented
+        # every TEST was tried; none has an example, so nothing is invented and nothing is offered
+        self.assertEqual(list(self.app.profile_box["values"]), [])
+        self.assertIn("Geen tunings beschikbaar", self.app.status_text)
         self.assertIsNone(self.app.result)
 
     def test_server_button_shows_its_state(self):
@@ -171,7 +170,7 @@ class AppTests(unittest.TestCase):
             self.app.confirm_checksum()
         self.assertEqual(self.app._profile_key(), "pop_bang")
         self.assertTrue(self.app.strength_box.winfo_manager())  # shown for pops
-        self.assertIn("Vmax (TEST)", self.app.profile_box["values"])
+        self.assertEqual(list(self.app.profile_box["values"]), ["Pop & Bang"])  # Vmax (TEST) has no example: not shown
         self.assertEqual(self.app.result.output, pair.tuned)
         self.app.change_strength(1)
         self.assertEqual(self.app.strength_var.get(), "sterkte 115%")
@@ -221,12 +220,14 @@ class AppTests(unittest.TestCase):
         tuned = self.root_dir / "al getuned.bin"
         tuned.write_bytes(make_stage1(make_original(1)))
         self.app.set_original(tuned)
-        self.assertIn("al bewerkt", self.app.status_text)
+        self.assertIn("al getuned", self.app.status_text)
+        self.assertIn("Stage 1", self.app.status_text)  # what was done to it
+        self.assertEqual(list(self.app.profile_box["values"]), [])  # nothing on top of a tune
         self.assertEqual(str(self.app.make_button["state"]), "disabled")
         # Everything above is in the app log; the diagnostics bundle holds no customer bytes.
         log = (self.store.root / "app.log").read_text(encoding="utf-8")
         self.assertIn("Origineel geopend", log)
-        self.assertIn("already_tuned", log)
+        self.assertIn("Al getuned", log)
         self.assertIn("Checksumcontract vastgelegd", log)
         import zipfile
         from unittest import mock

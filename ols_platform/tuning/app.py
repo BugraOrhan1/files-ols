@@ -506,6 +506,7 @@ class TunerApp:
                                              state="disabled")
         self.new_version_button.pack(side="left", padx=(8, 0))
         self.version = 1
+        self._made: dict[tuple[str, str], GenerationResult] = {}  # (bestand, tuning) -> al gemaakt bij het zoeken
         self._versions: dict[tuple[str, str], dict] = {}  # (bestand, tuning) -> wat eerdere versies gebruikten
         ttk.Button(body, text="Checksum controleren…", command=self.verify_checksum_file).pack(
             side="right")
@@ -848,45 +849,61 @@ class TunerApp:
             else:
                 self.message.show("warn", "Nog geen bibliotheek", "Bouw eerst de bibliotheek op via 'Bibliotheek…'.")
             return
-        path, package, options = self.original, self.package, self._transfer_options()
+        path, package, options, store = self.original, self.package, self._transfer_options(), self.store
 
         def work():
+            from .choices import candidates, check_all
             from .exact import known_versions
 
             data = path.read_bytes()
-            found = available_profiles(data, package, options["hint"], options["min_similarity"],
-                                       options["family_floor"])
-            return *found, known_versions(data, package)
+            try:
+                family, variant, profiles = available_profiles(data, package, options["hint"],
+                                                               options["min_similarity"], options["family_floor"])
+                versions, tests = known_versions(data, package), test_choices(profiles)
+            except GenerationRejected as exc:
+                tests = unknown_file_choices(exc)
+                if not tests:
+                    raise
+                family = variant = None
+                profiles, versions = [], []
+            found = candidates(profiles, versions, tests)
+            # every tuning is made once; only what works is offered
+            checked = check_all(lambda p: generate(data, p, package, store.contracts(), test=True, **options), found)
+            return family, variant, profiles, checked
 
         def done(result, error) -> None:
             if error is not None:
-                tests = unknown_file_choices(error)
-                self.profile_map = {profile_label(p) + TEST_SUFFIX: p for p in tests}
-                self.profile_box.configure(values=list(self.profile_map))
-                self.profile_var.set(next(iter(self.profile_map), ""))
+                self.profile_map = {}
+                self.profile_box.configure(values=[])
+                self.profile_var.set("")
                 self._show_error(error, "Herkenning")
-                if tests:
-                    self.log.info("Onbekend bestand: TEST-keuzes aangeboden")
-                    self.check_original()  # Stage 1 (TEST): the widest search, or the precise reason why not
                 return
-            family, variant, profiles, versions = result
+            family, variant, profiles, checked = result
             previous = self._profile_key()
-            self.log.info("Herkend: familie %s, variant %s, tunings: %s",
+            self.log.info("Herkend: familie %s, variant %s; te maken: %s; niet te maken: %d",
                           family["family_key"] if family else "-",
                           variant["variant_key"] if variant else "geen exacte variant (overzetten)",
-                          ", ".join(profiles))
-            self.profile_map = {profile_label(p): p for p in profiles}
-            for p in test_choices(profiles):
-                self.profile_map[profile_label(p) + TEST_SUFFIX] = p
-            # every separate version of this exact original (e.g. two kinds of pop & bang)
-            self.profile_map.update(version_choices(versions))
+                          ", ".join(p for p, _label, _r in checked["ok"]) or "niets", len(checked["no"]))
+            self.profile_map = {label: p for p, label, _r in checked["ok"]}
+            self._made = {(str(path), p): r for p, _label, r in checked["ok"]}
             self.profile_box.configure(values=list(self.profile_map))
-            choice = previous if previous in profiles else ("stage1" if "stage1" in profiles else profiles[0])
-            label = profile_label(choice)
-            self.profile_var.set(label if label in self.profile_map else label + TEST_SUFFIX)
+            if not self.profile_map:
+                from .choices import edited_note
+
+                self.profile_var.set("")
+                note = edited_note(checked["no"])
+                if note:
+                    self.log.warning("Al getuned: %s", note)
+                    self.message.show("warn", "Dit bestand is al getuned", note)
+                else:
+                    self.message.show("warn", "Geen tunings beschikbaar",
+                                      "Voor dit bestand heeft de bibliotheek geen tuning die zeker gemaakt kan worden.")
+                return
+            labels = {p: label for label, p in self.profile_map.items()}
+            self.profile_var.set(labels.get(previous) or next(iter(self.profile_map)))
             self.check_original()
 
-        self._run("Bestand wordt herkend…", work, done)
+        self._run("Bestand wordt herkend en elke tuning wordt geprobeerd…", work, done)
 
     def check_original(self) -> None:
         """Recognise and prepare the tune so the user knows before clicking."""
@@ -905,6 +922,12 @@ class TunerApp:
             return
         path, package, options, store = self.original, self.package, self._transfer_options(), self.store
         strength = self._strength(profile)
+        made = self._made.get((str(path), profile)) if strength is None else None
+        if made is not None:  # made while finding the available tunings
+            self._versions[(made.input_sha256, profile, strength)] = {"avoid": versions_avoid(made), "count": 1}
+            self.version = 1
+            self._show_result(made)
+            return
 
         def work():
             return generate(path.read_bytes(), profile, package, store.contracts(), strength=strength, test=True,
@@ -1171,6 +1194,7 @@ class TunerApp:
                                 f"Bevestigd door gebruiker via het hoofdscherm voor ECU {ecu}")
         self.log.info("Checksumcontract vastgelegd voor %s", self.current_family)
         self.checksum_button.pack_forget()
+        self._made.clear()  # made before the rule was known
         self.check_original()
 
     def save_diagnostics(self) -> Path | None:
@@ -1904,6 +1928,7 @@ class LibraryWindow:
                 "Door gebruiker bevestigd in de keuzelijst: AutoTuner corrigeert bij schrijven")
         self.refresh()
         self.refresh_checksum()
+        self.app._made.clear()  # made before the rule was known
         self.app.check_original()
 
     def refresh_checksum(self) -> None:
@@ -1931,6 +1956,7 @@ class LibraryWindow:
             messagebox.showerror("Niet vastgelegd", str(exc), parent=self.win)
             return
         self.refresh()
+        self.app._made.clear()  # made before the rule was known
         self.app.check_original()
 
     # ----- Instellingen -----------------------------------------------------

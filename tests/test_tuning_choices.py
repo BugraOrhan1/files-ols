@@ -1,0 +1,69 @@
+"""The tuning list shows only what was made for this file (3 Dec 2026)."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from ols_platform.tuning import choices as C  # noqa: E402
+from ols_platform.tuning.generate import GenerationRejected  # noqa: E402
+
+
+class Made:
+    def __init__(self, evidence="KNOWN_PAIR"):
+        self.evidence_level = evidence
+
+
+class ChoicesTests(unittest.TestCase):
+    def test_order_and_no_pops_with_vmax(self):
+        found = C.candidates(["pop_bang+vmax", "stage2", "stage1+vmax", "stage1", "stage1+pop_bang+vmax"], [],
+                             ["pop_bang", "vmax"])
+        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "pop_bang", "vmax"])
+        self.assertTrue(C.offered("stage2+vmax"))
+        self.assertFalse(C.offered("pop_bang+vmax@12"))
+
+    def test_only_made_tunings_and_test_label(self):
+        def make(profile):
+            if profile == "stage2":
+                raise GenerationRejected("layout_mismatch", "Rond gebied 0x10 wijkt af. Meer tekst.")
+            return Made("TEST" if profile == "pop_bang" else "KNOWN_PAIR")
+
+        checked = C.check_all(make, [("stage1", "Stage 1"), ("stage2", "Stage 2"), ("pop_bang", "Pop & Bang")])
+        self.assertEqual([(p, label) for p, label, _r in checked["ok"]],
+                         [("stage1", "Stage 1"), ("pop_bang", "Pop & Bang (TEST)")])
+        self.assertEqual(C.short_reason(checked["no"][0][1]), "Rond gebied 0x10 wijkt af")
+        self.assertIsNone(C.edited_note(checked["no"]))
+
+    def test_tuned_file_offers_nothing_and_says_what_was_done(self):
+        def make(profile):
+            raise GenerationRejected("already_tuned", "Dit bestand is al getuned: Stage 1 van project X.")
+
+        checked = C.check_all(make, [("stage1", "Stage 1"), ("pop_bang", "Pop & Bang")])
+        self.assertEqual(checked["ok"], [])
+        self.assertEqual(len(checked["no"]), 1)  # stops at the first: nothing is made on top of a tune
+        self.assertIn("Stage 1 van project X", C.edited_note(checked["no"]))
+
+    def test_a_bug_in_one_tuning_hides_only_that_one(self):
+        def make(profile):
+            if profile == "vmax":
+                raise RuntimeError("kapot")
+            return Made()
+
+        checked = C.check_all(make, [("vmax", "Vmax"), ("stage1", "Stage 1")])
+        self.assertEqual([p for p, _l, _r in checked["ok"]], ["stage1"])
+
+
+class PracticeMemoryTests(unittest.TestCase):
+    def test_practice_leaves_room_for_the_server(self):
+        from ols_platform.tuning.practice import practice_workers
+
+        self.assertEqual(practice_workers(4, 32), 1)  # was 4 x 10 GB on this 32 GB pc: server unusable
+        self.assertEqual(practice_workers(4, 48), 3)
+        self.assertEqual(practice_workers(4, 128), 4)
+        self.assertEqual(practice_workers(4, 8), 1)
+        self.assertEqual(practice_workers(4, None), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
