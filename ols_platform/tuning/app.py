@@ -764,6 +764,8 @@ class TunerApp:
 
         token = object()
         self._token = token
+        if self.web is not None:  # someone uses the app: Kant-en-klaar waits
+            self.web.service.touch()
         if self.synchronous:
             try:
                 result, error = func(), None
@@ -1125,6 +1127,7 @@ class TunerApp:
         from .web import TuneService, WebServer
 
         if self.web is not None and self.web.running:
+            self.web.service.ready_made.stop()
             self.web.stop()
             self.web = None
             self.server_var.set("Server: uit")
@@ -1138,7 +1141,8 @@ class TunerApp:
 
         service = TuneService(self.store, lambda: self.package, options,
                               lambda: Path(self.settings.data["output_dir"]), self.log,
-                              stats=lambda: self._stats, damos=lambda: self._damos)
+                              stats=lambda: self._stats, damos=lambda: self._damos,
+                              ready_made=bool(self.settings.data.get("kant_en_klaar", True)))
         web = WebServer(service, port=int(self.settings.data.get("server_port", 8765)))
         try:
             addresses = web.start()
@@ -1160,6 +1164,7 @@ class TunerApp:
 
     def close(self) -> None:
         if self.web is not None:
+            self.web.service.ready_made.stop()
             self.web.stop()
             self.web = None
         self._closed = True

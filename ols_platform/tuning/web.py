@@ -90,7 +90,9 @@ class TuneService:
 
     def __init__(self, store, package: Callable[[], Any], options: Callable[[str], dict],
                  output_dir: Callable[[], Path], log=None, stats: Callable[[], dict] = dict,
-                 damos: Callable[[], list] = list) -> None:
+                 damos: Callable[[], list] = list, ready_made: bool = False) -> None:
+        from .ready_made import ReadyMade
+
         self.store = store
         self.package = package
         self.options = options
@@ -101,10 +103,18 @@ class TuneService:
         self.sessions: dict[str, dict[str, Any]] = {}
         self.lock = threading.Lock()  # one tune at a time: the library is large
         self.uploads = Path(store.root) / "web_uploads"
+        self.used_at = 0.0  # last request of a person (page or app): Kant-en-klaar waits for them
+        self.ready_made = ReadyMade(store, package, options, self.lock, lambda: self.used_at, log)
+        if ready_made:
+            self.ready_made.start()
+
+    def touch(self) -> None:
+        self.used_at = time.time()
 
     # ----- sessions -------------------------------------------------------
     def _session(self, token: str) -> dict[str, Any]:
         now = time.time()
+        self.used_at = now
         for key in [k for k, s in self.sessions.items() if now - s["at"] > SESSION_SECONDS]:
             self.sessions.pop(key, None)
         session = self.sessions.get(token)
@@ -120,6 +130,7 @@ class TuneService:
         from .exact import known_versions
         from .generate import GenerationRejected, available_profiles
 
+        self.touch()
         package = self.package()
         if package is None:
             raise LookupError("De bibliotheek is op de server-pc nog niet geladen.")
@@ -413,6 +424,9 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if url.path == "/api/kantenklaar":
+            self._json(self.service.ready_made.state())
+            return
         if url.path in ("/api/bin", "/api/report", "/api/proposal"):
             query = parse_qs(url.query)
             token = query.get("token", [""])[0]
@@ -462,6 +476,16 @@ class _Handler(BaseHTTPRequestHandler):
                 ask = json.loads(body or b"{}")
                 act = self.service.confirm_checksum if url.path == "/api/checksum" else self.service.explain
                 self._json(act(str(ask.get("token", ""))))
+            elif url.path == "/api/kantenklaar":
+                if not ipaddress.ip_address(self.client_address[0]) in LOCAL:
+                    self.send_error(403)
+                    return
+                ask = json.loads(body or b"{}")
+                if ask.get("action") == "stop":
+                    self.service.ready_made.stop()
+                else:
+                    self.service.ready_made.start()
+                self._json(self.service.ready_made.state())
             elif url.path == "/api/check":
                 ask = json.loads(body or b"{}")
                 self._json(self.service.check(str(ask.get("token", "")), str(ask.get("profile", ""))))
