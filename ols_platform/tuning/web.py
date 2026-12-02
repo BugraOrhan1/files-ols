@@ -7,7 +7,10 @@ the tuned BIN. Nothing of the library leaves this PC.
 The server listens only on this PC itself (127.0.0.1) and on its Tailscale
 address (100.64.0.0/10, the private VPN between the user's own devices). It
 never listens on the local network or the internet, and refuses any other
-client address as well. Checksum rules can only be recorded in the app itself.
+client address as well. The page has the same functions as the app's main
+screen: recognise, tune (with versions and pop strength), record the checksum
+rule of an ECU (with the same confirmation as in the app), check the checksum
+of a BIN, explain the references, a map proposal and the report.
 """
 
 from __future__ import annotations
@@ -65,6 +68,20 @@ def allowed_client(address: str) -> bool:
     except ValueError:
         return False
     return ip in LOCAL or ip in TAILSCALE
+
+
+def checksum_question(family_key: str, mode: str | None) -> str:
+    """The same question as the app's 'Checksum vastleggen…' asks."""
+
+    ecu = family_key.rsplit("|", 1)[0]
+    backup = ("\n\nDit is een " + mode + "-uitlezing. AutoTuner zegt zelf dat je bij gewijzigde gegevens uit een "
+              "bench/boot-backup de checksum eerst moet corrigeren. Bevestig hier alleen als u dat doet (WinOLS-"
+              "checksummodule) of zeker weet dat AutoTuner het voor deze ECU doet.") if mode in ("bench", "boot") else ""
+    return (f"Wordt de checksum voor ECU {ecu} gecorrigeerd voordat het bestand in de ECU komt (door AutoTuner "
+            "bij het schrijven, of door u in WinOLS)?\n\n"
+            "De app past zelf geen checksum aan. Bevestig alleen als u dit voor deze ECU zeker weet; een BIN met "
+            "een onjuiste checksum kan de ECU laten weigeren te starten. Met 'Checksum controleren…' kunt u het "
+            "bestand voor het schrijven nakijken (ME7 en MED17/EDC17)." + backup)
 
 
 class TuneService:
@@ -153,18 +170,28 @@ class TuneService:
         from .app import result_lines
         from .strength import strength_label
 
+        from .app import read_mode
+
         session["result"], session["version"] = result, version
+        session.pop("last", None)
         ready = result.integrity["ready_for_use"]
         label = f"Versie {version} – " if version > 1 else ""
         title = label + ("TEST – eerst op de auto testen" if result.evidence_level == "TEST" else
                          "Klaar om te maken" if ready else "Checksum nog niet vastgelegd")
         lines = result_lines(result, data, session["path"], self.stats(), self.damos())
+        question = None
         if not ready:
-            lines.append("De checksumregel voor deze ECU is nog niet vastgelegd. Leg die vast in de app op de "
-                         "server-pc ('Checksum vastleggen…'); daarna kan de BIN hier gemaakt worden.")
+            if "checksum_correction" in result.integrity:
+                lines.append("De app heeft de ME7-checksums zelf gecorrigeerd en gecontroleerd. Klik op 'Checksum "
+                             "vastleggen…' als u dat zo wilt schrijven (AutoTuner controleert bij het schrijven); "
+                             "daarna kunt u de BIN maken.")
+            else:
+                lines.append("De app past geen checksum aan. Klik op 'Checksum vastleggen…' als AutoTuner de "
+                             "checksum voor deze ECU bij het schrijven corrigeert; daarna kunt u de BIN maken.")
+            question = checksum_question(result.family_key, read_mode(session["path"]))
         return {"ok": True, "ready": ready, "title": title, "text": "\n".join(lines), "pops": pops,
                 "strength": strength_label(factor), "evidence": result.evidence_level,
-                "areas": len(result.changes), "version": version}
+                "areas": len(result.changes), "version": version, "checksum_question": question}
 
     def tune(self, token: str, profile: str, level: int) -> dict[str, Any]:
         from .app import versions_avoid
@@ -181,6 +208,7 @@ class TuneService:
             return {"ok": False, "title": "Dit bestand kan niet getuned worden", "text": exc.message,
                     "pops": pops, "strength": strength_label(pop_factor(level) if pops else 1.0)}
         session["versions"][(profile, factor)] = {"avoid": versions_avoid(result), "count": 1}
+        session["profile"], session["level"] = profile, level
         return self._answer(session, result, pops, factor, data, 1)
 
     def new_version(self, token: str, profile: str, level: int) -> dict[str, Any]:
@@ -211,6 +239,87 @@ class TuneService:
         result.notes.insert(1, new_version_note(number))
         return self._answer(session, result, pops, factor, data, number)
 
+    def confirm_checksum(self, token: str) -> dict[str, Any]:
+        """'Checksum vastleggen…': the flash tool corrects this ECU's checksum; then the tune again."""
+
+        session = self._session(token)
+        result = session.get("result")
+        if result is None:
+            raise LookupError("Kies eerst een tuning.")
+        family = result.family_key
+        ecu = family.rsplit("|", 1)[0]
+        self.store.set_contract(family, "FLASH_TOOL_CORRECTS_ON_WRITE",
+                                f"Bevestigd door gebruiker via de webpagina voor ECU {ecu}")
+        if self.log:
+            self.log.info("Web: checksumcontract vastgelegd voor %s", family)
+        version = session.get("version", 1)
+        answer = self.tune(token, session.get("profile", result.profile), int(session.get("level", 0)))
+        if version > 1 and answer.get("ok"):
+            answer["text"] = (f"Let op: dit is weer versie 1. Kies opnieuw 'Nieuwe versie' voor versie {version}.\n"
+                              + answer["text"])
+        return answer
+
+    def verify(self, name: str, data: bytes) -> dict[str, Any]:
+        """'Checksum controleren…' for any BIN (e.g. after WinOLS corrected it)."""
+
+        from .checksums import verify_text
+
+        kind, text = verify_text(data)
+        name = Path(name).name[:120]
+        titles = {"ok": f"Checksum klopt – {name}", "warn": f"Checksum niet te controleren – {name}",
+                  "error": f"Checksum klopt NIET – {name}"}
+        if self.log:
+            self.log.info("Web: checksumcontrole %s: %s", name, kind)
+        return {"kind": kind, "title": titles.get(kind, name), "text": text}
+
+    def explain(self, token: str) -> dict[str, Any]:
+        """'Uitleg: welke referentie past?'"""
+
+        from .evidence import EvidenceGraph
+        from .explain import explain, format_report
+
+        session = self._session(token)
+        package = self.package()
+        if package is None:
+            raise LookupError("De bibliotheek is op de server-pc nog niet geladen.")
+        data = session["path"].read_bytes()
+        graph = EvidenceGraph(self.store.root)
+        try:
+            with self.lock:
+                report = explain(data, package, store_root=self.store.root,
+                                 hint=self.options(session["name"])["hint"], top=8, graph=graph)
+        finally:
+            graph.close()
+        return {"title": "Uitleg: welke referentie past?", "text": format_report(report)}
+
+    def proposal(self, token: str, profile: str) -> tuple[str, bytes, dict[str, Any]]:
+        """'Kaartvoorstel…': review list (CSV) for WinOLS; never a flash file."""
+
+        from .consensus import write_proposal
+
+        session = self._session(token)
+        profile = (profile or "stage1").partition("@")[0]
+        target_dir = self.output_dir()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        target = target_dir / f"{session['name']}_{profile}_kaartvoorstel.x"
+        with self.lock:
+            report = write_proposal(session["path"].read_bytes(), self.store.root, profile, target,
+                                    source_name=session["name"])
+        csv_path = Path(report["csv"])
+        return csv_path.name, csv_path.read_bytes(), report
+
+    def report(self, token: str) -> tuple[str, bytes]:
+        """'Open rapport': the report of the BIN made last in this session."""
+
+        session = self._session(token)
+        last = session.get("last")
+        if last is None:
+            raise LookupError("Maak eerst de getunde BIN; het rapport hoort daarbij.")
+        path = last.with_name(last.name + ".rapport.json")
+        if not path.exists():
+            raise LookupError("Het rapport van deze BIN is niet gevonden in de uitvoermap.")
+        return path.name, path.read_bytes()
+
     def make_bin(self, token: str) -> tuple[str, bytes]:
         from .export import export_result
 
@@ -219,7 +328,8 @@ class TuneService:
         if result is None:
             raise LookupError("Kies eerst een tuning.")
         if not result.integrity["ready_for_use"]:
-            raise LookupError("De checksumregel voor deze ECU is nog niet vastgelegd (in de app op de server-pc).")
+            raise LookupError("De checksumregel voor deze ECU is nog niet vastgelegd. Klik eerst op "
+                              "'Checksum vastleggen…'.")
         from .app import bin_name
 
         name = bin_name(Path(session["name"]).stem, result, session.get("version", 1))
@@ -228,6 +338,7 @@ class TuneService:
         final = target / name
         if not final.exists():
             final, _report = export_result(result, session["path"], target, name, self.package())
+        session["last"] = final
         if self.log:
             self.log.info("Web: gemaakt %s", final.name)
         return final.name, final.read_bytes()
@@ -268,16 +379,23 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if url.path == "/api/bin":
-            token = parse_qs(url.query).get("token", [""])[0]
+        if url.path in ("/api/bin", "/api/report", "/api/proposal"):
+            query = parse_qs(url.query)
+            token = query.get("token", [""])[0]
             try:
-                name, data = self.service.make_bin(token)
+                if url.path == "/api/bin":
+                    name, data = self.service.make_bin(token)
+                elif url.path == "/api/report":
+                    name, data = self.service.report(token)
+                else:
+                    name, data, _report = self.service.proposal(token, query.get("profile", [""])[0])
             except LookupError as exc:
                 self._json({"error": str(exc)}, 400)
                 return
             except Exception as exc:  # export checks refused
-                self._json({"error": getattr(exc, "message", str(exc))}, 400)
+                self._json({"error": getattr(exc, "message", None) or str(exc)}, 400)
                 return
+            name = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\' else "_" for ch in name)
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Disposition", f"attachment; filename=\"{name}\"")
@@ -302,6 +420,14 @@ class _Handler(BaseHTTPRequestHandler):
 
                 name = unquote(self.headers.get("X-File-Name") or "origineel.bin")
                 self._json(self.service.recognise(name, body))
+            elif url.path == "/api/verify":
+                from urllib.parse import unquote
+
+                self._json(self.service.verify(unquote(self.headers.get("X-File-Name") or "bestand.bin"), body))
+            elif url.path in ("/api/checksum", "/api/explain"):
+                ask = json.loads(body or b"{}")
+                act = self.service.confirm_checksum if url.path == "/api/checksum" else self.service.explain
+                self._json(act(str(ask.get("token", ""))))
             elif url.path in ("/api/tune", "/api/newversion"):
                 ask = json.loads(body or b"{}")
                 act = self.service.tune if url.path == "/api/tune" else self.service.new_version
@@ -377,7 +503,13 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <span id="pops" class="row" hidden><button id="softer">Zachter</button><span id="strength">sterkte 100%</span><button id="harder">Harder</button></span></div>
 <div class="muted" style="margin-top:6px">Met (TEST) erachter: niet bewezen voor dit bestand, eerst op de auto testen.</div></div>
 <div class="card"><h2>3 · Getunde BIN</h2><div class="row"><button id="make" class="primary" disabled>Maak getunde BIN</button>
-<button id="newversion" disabled title="Werkt de tune niet op de auto: een andere echte tune uit de bibliotheek">Nieuwe versie</button></div></div>
+<button id="checksum" hidden>Checksum vastleggen…</button>
+<button id="newversion" disabled title="Werkt de tune niet op de auto: een andere echte tune uit de bibliotheek">Nieuwe versie</button>
+<button id="report" disabled>Rapport</button></div></div>
+<div class="card"><h2>Extra</h2><div class="row">
+<label><button id="verifybtn" type="button">Checksum controleren…</button><input type="file" id="verifyfile" hidden accept=".bin,.ori,.BIN,.ORI"></label>
+<button id="explain" disabled>Uitleg: welke referentie past?</button>
+<button id="proposal" disabled title="Lijst om in WinOLS te controleren; geen flashbestand">Kaartvoorstel…</button></div></div>
 <div id="msg"></div>
 </main><script>
 let token=null, level=0, busy=false;
@@ -385,11 +517,18 @@ const $=id=>document.getElementById(id);
 function show(kind,title,text){const m=$("msg");m.className=kind;m.style.display="block";m.innerHTML="";
  const b=document.createElement("b");b.textContent=title;m.appendChild(b);m.appendChild(document.createTextNode(text||""));}
 async function call(url,opts){const r=await fetch(url,opts);const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
-function setBusy(b){busy=b;$("profile").disabled=b||!token;$("softer").disabled=b;$("harder").disabled=b;if(b){$("make").disabled=true;$("newversion").disabled=true;}}
-let ready=false;
+function setBusy(b){busy=b;$("profile").disabled=b||!token;$("softer").disabled=b;$("harder").disabled=b;
+ $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
+ if(b){$("make").disabled=true;$("newversion").disabled=true;}}
+let ready=false, question=null;
+async function download(url,okTitle,okText){const r=await fetch(url);
+ if(!r.ok){let m=r.statusText;try{m=(await r.json()).error;}catch(e){}throw new Error(m);}
+ const name=(r.headers.get("Content-Disposition")||"").split('"')[1]||"bestand";
+ const u=URL.createObjectURL(await r.blob());const a=document.createElement("a");a.href=u;a.download=name;a.click();
+ setTimeout(()=>URL.revokeObjectURL(u),5000);show("ok",okTitle+name,okText);return name;}
 $("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(true);show("info","Bestand wordt herkend…","");
  try{const j=await call("/api/open",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name)},body:await f.arrayBuffer()});
-  token=j.token;level=0;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ECU ${j.ecu}`;
+  token=j.token;level=0;$("report").disabled=true;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ECU ${j.ecu}`;
   const s=$("profile");s.innerHTML="";for(const c of j.choices){const o=document.createElement("option");o.value=c.profile;o.textContent=c.label;s.appendChild(o);}
   s.value=j.default;setBusy(false);await tune();}
  catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
@@ -404,16 +543,37 @@ async function tune(url){if(!token)return;const again=url==="/api/newversion";se
   $("pops").hidden=!j.pops;$("strength").textContent=j.strength;
   if(j.pops){const p=parseInt(j.strength.replace(/\\D/g,""));if(p<=25)level=Math.max(level,-5);if(p>=200)level=Math.min(level,7);}
   setBusy(false);$("softer").disabled=j.strength==="sterkte 25%";$("harder").disabled=j.strength==="sterkte 200%";
-  if(!j.ok){ready=false;show("error",j.title,j.text);return;}
-  ready=j.ready;show(j.evidence==="TEST"||!j.ready?"warn":"ok",j.title,j.text);$("make").disabled=!j.ready;$("newversion").disabled=false;}
+  $("report").disabled=true;
+  if(!j.ok){ready=false;question=null;$("checksum").hidden=true;show("error",j.title,j.text);return;}
+  ready=j.ready;question=j.checksum_question;$("checksum").hidden=j.ready||!question;
+  show(j.evidence==="TEST"||!j.ready?"warn":"ok",j.title,j.text);$("make").disabled=!j.ready;$("newversion").disabled=false;}
  catch(e){setBusy(false);show("error","Niet gelukt",e.message);}}
 $("make").onclick=async()=>{setBusy(true);
- try{const r=await fetch("/api/bin?token="+encodeURIComponent(token));
-  if(!r.ok){const j=await r.json();throw new Error(j.error);}
-  const name=(r.headers.get("Content-Disposition")||"").split('"')[1]||"tune.bin";
-  const url=URL.createObjectURL(await r.blob());const a=document.createElement("a");a.href=url;a.download=name;a.click();
-  setTimeout(()=>URL.revokeObjectURL(url),5000);show("ok","Gedownload: "+name,"Ook bewaard in de uitvoermap op de server-pc, met rapport.");}
+ try{await download("/api/bin?token="+encodeURIComponent(token),"Gedownload: ","Ook bewaard in de uitvoermap op de server-pc, met rapport.");
+  $("report").disabled=false;}
  catch(e){show("error","Niet opgeslagen",e.message);}
  setBusy(false);$("make").disabled=false;$("newversion").disabled=false;};
+$("report").onclick=async()=>{try{await download("/api/report?token="+encodeURIComponent(token),"Rapport gedownload: ","");}
+ catch(e){show("error","Geen rapport",e.message);}};
+$("checksum").onclick=async()=>{if(!token||!question)return;if(!confirm(question))return;setBusy(true);
+ show("info","Checksum wordt vastgelegd…","");
+ try{const j=await call("/api/checksum",{method:"POST",body:JSON.stringify({token})});setBusy(false);
+  $("pops").hidden=!j.pops;$("strength").textContent=j.strength;
+  if(!j.ok){show("error",j.title,j.text);return;}
+  ready=j.ready;question=j.checksum_question;$("checksum").hidden=j.ready||!question;
+  show(j.evidence==="TEST"||!j.ready?"warn":"ok",j.title,j.text);$("make").disabled=!j.ready;$("newversion").disabled=false;}
+ catch(e){setBusy(false);show("error","Niet vastgelegd",e.message);}};
+$("verifybtn").onclick=()=>$("verifyfile").click();
+$("verifyfile").onchange=async()=>{const f=$("verifyfile").files[0];if(!f)return;setBusy(true);show("info","Checksum wordt gecontroleerd…","");
+ try{const j=await call("/api/verify",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name)},body:await f.arrayBuffer()});
+  show(j.kind,j.title,j.text);}catch(e){show("error","Checksum niet gecontroleerd",e.message);}
+ $("verifyfile").value="";setBusy(false);$("make").disabled=!ready;$("newversion").disabled=!token;};
+$("explain").onclick=async()=>{setBusy(true);show("info","Bezig met vergelijken…","");
+ try{const j=await call("/api/explain",{method:"POST",body:JSON.stringify({token})});show("info",j.title,j.text);}
+ catch(e){show("error","Geen uitleg",e.message);}setBusy(false);$("make").disabled=!ready;$("newversion").disabled=!token;};
+$("proposal").onclick=async()=>{setBusy(true);show("info","Kaartvoorstel wordt gemaakt…","");
+ try{await download("/api/proposal?token="+encodeURIComponent(token)+"&profile="+encodeURIComponent($("profile").value),
+  "Kaartvoorstel gedownload: ","Lijst om in WinOLS te controleren; dit is geen complete tune en geen flashbestand.");}
+ catch(e){show("warn","Geen kaartvoorstel",e.message);}setBusy(false);$("make").disabled=!ready;$("newversion").disabled=!token;};
 </script></body></html>
 """

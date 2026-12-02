@@ -73,6 +73,42 @@ class ServerTests(unittest.TestCase):
             self.assertIn("klant auto_Stage-1_", response.headers["Content-Disposition"])
         self.assertEqual(len(list(self.out.glob("*.bin"))), 1)  # also kept on this PC, with its report
 
+    def test_checksum_button_report_verify_explain_proposal(self):
+        """Everything of the app's main screen also works on the page."""
+
+        opened = self.post("/api/open", self.pair.original, {"X-File-Name": "auto.bin"})
+        token = opened["token"]
+        tuned = self.post("/api/tune", json.dumps({"token": token, "profile": "stage1", "level": 0}).encode())
+        self.assertFalse(tuned["ready"])
+        self.assertIn("Wordt de checksum voor ECU", tuned["checksum_question"])
+        self.assertIn("Checksum vastleggen", tuned["text"])
+        with self.assertRaises(urllib.error.HTTPError):  # no report before a BIN is made
+            urllib.request.urlopen(f"{self.base}/api/report?token={token}", timeout=30)
+        fixed = self.post("/api/checksum", json.dumps({"token": token}).encode())
+        self.assertTrue(fixed["ready"])
+        self.assertIsNone(fixed["checksum_question"])
+        family = tuned_family(self.store, self.pair)
+        self.assertEqual(self.store.contracts()[family]["contract"], "FLASH_TOOL_CORRECTS_ON_WRITE")
+        with urllib.request.urlopen(f"{self.base}/api/bin?token={token}", timeout=30) as response:
+            self.assertEqual(response.read(), self.pair.tuned)
+        with urllib.request.urlopen(f"{self.base}/api/report?token={token}", timeout=30) as response:
+            self.assertEqual(response.read(), next(self.out.glob("*.rapport.json")).read_bytes())
+        checked = self.post("/api/verify", self.pair.tuned, {"X-File-Name": "na%20winols.bin"})
+        self.assertIn(checked["kind"], ("ok", "warn", "error"))
+        self.assertIn("na winols.bin", checked["title"])
+        try:  # with this tiny library there may be no proposal: then a clear refusal, never a crash
+            with urllib.request.urlopen(f"{self.base}/api/proposal?token={token}&profile=stage1", timeout=60) as r:
+                self.assertIn("kaartvoorstel", r.headers["Content-Disposition"])
+        except urllib.error.HTTPError as exc:
+            self.assertEqual(exc.code, 400)
+            self.assertTrue(json.loads(exc.read())["error"])
+        explained = self.post("/api/explain", json.dumps({"token": token}).encode())
+        self.assertIn("Invoer:", explained["text"])
+        page = urllib.request.urlopen(self.base + "/", timeout=10).read().decode()
+        for label in ("Checksum vastleggen", "Checksum controleren", "Uitleg: welke referentie past?",
+                      "Kaartvoorstel", "Rapport", "Nieuwe versie", "Zachter", "Harder"):
+            self.assertIn(label, page)
+
     def test_unknown_session_is_refused(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.post("/api/tune", json.dumps({"token": "x", "profile": "stage1", "level": 0}).encode())
