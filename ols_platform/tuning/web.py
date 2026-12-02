@@ -302,7 +302,7 @@ PAGE = """<!doctype html>
 <title>OLS Tuner</title>
 <style>
 :root{--bg:#0d1526;--card:#16233f;--text:#e8f1ff;--muted:#9fb3d1;--accent:#3ee6ff;--ok:#00d49a;--warn:#ff9a3c;--err:#ff3b6b}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
 main{max-width:760px;margin:0 auto;padding:20px 16px 40px}h1{margin:0 0 4px;font-size:24px}
 .sub{color:var(--muted);margin-bottom:18px}.card{background:var(--card);border-radius:10px;padding:16px;margin-bottom:12px}
 .card h2{margin:0 0 10px;font-size:16px}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
