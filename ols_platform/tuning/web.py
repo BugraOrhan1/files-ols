@@ -96,9 +96,9 @@ class TuneService:
         return session
 
     def recognise(self, name: str, data: bytes) -> dict[str, Any]:
-        from .app import test_choices, version_choices
+        from .app import test_choices, unknown_file_choices, version_choices
         from .exact import known_versions
-        from .generate import available_profiles
+        from .generate import GenerationRejected, available_profiles
 
         package = self.package()
         if package is None:
@@ -110,18 +110,26 @@ class TuneService:
         if not path.exists():
             path.write_bytes(data)
         opts = self.options(safe)
+        notice = None
         with self.lock:
-            family, variant, profiles = available_profiles(data, package, opts["hint"], opts["min_similarity"],
-                                                           opts["family_floor"])
-            versions = known_versions(data, package)
+            try:
+                family, variant, profiles = available_profiles(data, package, opts["hint"], opts["min_similarity"],
+                                                               opts["family_floor"])
+                versions = known_versions(data, package)
+            except GenerationRejected as exc:
+                if not unknown_file_choices(exc):
+                    raise LookupError(exc.message) from exc
+                # nothing of this car in the library: TEST choices only (the widest search, or why not)
+                family, profiles, versions, notice = None, [], [], exc.message
         choices = [{"profile": p, "label": profile_label(p)} for p in profiles]
         choices += [{"profile": p, "label": label} for label, p in version_choices(versions).items()]
         choices += [{"profile": p, "label": profile_label(p) + " (TEST)"} for p in test_choices(profiles)]
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {}}
         return {"token": token, "name": safe, "size": len(data), "choices": choices,
-                "ecu": (family or {}).get("ecu_type") or (family or {}).get("family_key") or "?",
-                "default": "stage1" if "stage1" in profiles else profiles[0]}
+                "ecu": (family or {}).get("ecu_type") or (family or {}).get("family_key") or "onbekend",
+                "default": "stage1" if "stage1" in profiles else (profiles or [choices[0]["profile"]])[0],
+                "notice": notice}
 
     def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
         from .generate import generate

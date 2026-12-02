@@ -49,9 +49,13 @@ def strength_label(factor: float) -> str:
     """'sterkte 130%' - how strong compared with the real tune."""
 
     return f"sterkte {round(factor * 100)}%"
-# Wider search for a TEST tune (normal: 0.70). On hidden real tunes (practice, library af8d28f8) transfers
-# from 50-70 % similar examples moved 86 % of shared cells the same way as the real tune (99 % above 70 %).
-TEST_MIN_SIMILARITY = 0.5
+
+
+# Wider search for a TEST tune (normal: 0.70), down to the floor practice also tests. On hidden real tunes
+# (practice, library af8d28f8) transfers from 30-50 % similar examples moved 84-85 % of shared cells the same way
+# as the real tune, as from 50-70 % (82-83 %); above 70 % it is 99 %. Changes are still only placed on the
+# example's own original bytes or map axes: nothing is invented.
+TEST_MIN_SIMILARITY = 0.3
 TEST_MIN_COVERAGE = 0.9    # ... but at least this share of the example's changes placed
 MIN_CELLS = 4              # a changed run shorter than this is a single value or switch: never scaled
 TABLE_ROUGHNESS = 0.25     # the same smoothness test as for recalculated maps (transfer._is_table)

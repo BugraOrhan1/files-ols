@@ -130,6 +130,21 @@ class AppTests(unittest.TestCase):
             window.set_checksum_choice(False)
         self.assertEqual(contract_for(self.store.contracts(), "SYNECU-77|65536")["contract"], "UNKNOWN")
 
+    def test_unknown_file_offers_test_choices(self):
+        import random
+
+        self.store.install(build_package([make_pair(1), make_pair(2, scale=0.95)]))
+        self.app.reload_package()
+        unknown = self.root_dir / "onbekend.bin"
+        unknown.write_bytes(bytes(random.Random(5).choice(b"\x00\x01\x02\x03\x80\x81\xff\xfe\x10\x11")
+                                  for _ in range(70000)))
+        self.app.set_original(unknown)
+        values = list(self.app.profile_box["values"])
+        self.assertEqual(values[:3], ["Stage 1 (TEST)", "Stage 2 (TEST)", "Pop & Bang (TEST)"])
+        self.assertEqual(self.app._profile_key(), "stage1")
+        self.assertIn("Ook een TEST kan niet", self.app.status_text)  # tried, nothing invented
+        self.assertIsNone(self.app.result)
+
     def test_server_button_shows_its_state(self):
         from unittest import mock
 

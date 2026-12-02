@@ -110,7 +110,7 @@ class GenerateTests(unittest.TestCase):
         self.assertEqual(out.evidence_level, "TEST")
         self.assertTrue(out.notes[0].startswith("TEST, NIET BEWEZEN"))
         self.assertEqual((calls[1]["min_similarity"], calls[1]["min_coverage"], calls[1]["family_floor"]),
-                         (0.5, 0.9, None))
+                         (0.3, 0.9, None))
 
     def test_no_test_without_asking_for_emission_tunes_or_for_tuned_files(self):
         refused = g.GenerationRejected("no_similar_original", "geen voorbeeld")
@@ -146,7 +146,14 @@ class ChoiceTests(unittest.TestCase):
         self.assertNotIn("pop_bang", choices)
         self.assertIn("launch_control", choices)
         self.assertFalse({"dpf_off", "egr_off", "cat_off"} & set(choices))
-        self.assertNotIn("stage2", test_choices(["pop_bang"]))
+        self.assertEqual(test_choices(["pop_bang"])[:2], ["stage1", "stage2"])
+        self.assertEqual(test_choices([])[:3], ["stage1", "stage2", "pop_bang"])  # nothing of this car
+
+    def test_unknown_file_gets_test_choices_but_unreadable_input_does_not(self):
+        from ols_platform.tuning.app import unknown_file_choices
+
+        self.assertIn("stage1", unknown_file_choices(g.GenerationRejected("ecu_not_recognized", "onbekend")))
+        self.assertEqual(unknown_file_choices(g.GenerationRejected("input_encrypted", "versleuteld")), [])
 
 
 if __name__ == "__main__":

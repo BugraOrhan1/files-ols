@@ -117,6 +117,33 @@ class SameAsAppTests(unittest.TestCase):
         self.assertEqual(third["title"], "Geen versie 3")
 
 
+class UnknownCarTests(unittest.TestCase):
+    """Nothing of this car in the library: TEST choices, and an honest refusal when even that has no example."""
+
+    def test_unknown_file(self):
+        import random
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = PackageStore(root / "store")
+            store.install(build_package([make_pair(1), make_pair(2, scale=0.95)]))
+            package = store.load_active()
+            options = {"min_similarity": 0.7, "min_coverage": 1.0, "family_floor": {}}
+            service = TuneService(store, lambda: package, lambda hint: dict(options, hint=hint), lambda: root / "uit")
+            unknown = bytes(random.Random(5).choice(b"\x00\x01\x02\x03\x80\x81\xff\xfe\x10\x11") for _ in range(70000))
+            opened = service.recognise("onbekende auto.bin", unknown)
+            self.assertEqual(opened["ecu"], "onbekend")
+            self.assertTrue(opened["notice"])
+            labels = [c["label"] for c in opened["choices"]]
+            self.assertEqual(labels[:3], ["Stage 1 (TEST)", "Stage 2 (TEST)", "Pop & Bang (TEST)"])
+            self.assertEqual(opened["default"], "stage1")
+            answer = service.tune(opened["token"], "stage1", 0)
+            self.assertFalse(answer["ok"])  # no example at all: nothing is invented
+            self.assertIn("Ook een TEST kan niet", answer["text"])
+            with self.assertRaises(LookupError):
+                service.recognise("versleuteld.bin", bytes(range(256)) * 256)
+
+
 def tuned_family(store, pair) -> str:
     package = store.load_active()
     return next(f["family_key"] for f in package["families"])

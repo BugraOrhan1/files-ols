@@ -59,14 +59,21 @@ TEST_SUFFIX = " (TEST)"
 
 def test_choices(profiles: list[str]) -> list[str]:
     """Tunings that are not proven for this file but can be tried as a TEST:
-    the extras the app knows and Stage 2 next to Stage 1 (never emission tunes)."""
+    Stage 1, Stage 2 and the extras the app knows, also for a file the
+    library knows nothing of (never emission tunes)."""
 
     from .compose import COMBINABLE
 
-    out = [p for p in COMBINABLE if p not in profiles]
-    if "stage1" in profiles and "stage2" not in profiles:
-        out.insert(0, "stage2")
-    return out
+    stages = [p for p in ("stage1", "stage2") if p not in profiles]
+    return stages + [p for p in COMBINABLE if p not in profiles]
+
+
+def unknown_file_choices(error) -> list[str]:
+    """TEST choices when the file was not recognised at all; none for input that
+    is no readable ECU image (encrypted, empty, a project file, ...)."""
+
+    code = getattr(error, "code", "")
+    return test_choices([]) if code and not code.startswith("input_") else []
 
 
 def split_source(entry: str) -> tuple[str, str]:
@@ -853,10 +860,14 @@ class TunerApp:
 
         def done(result, error) -> None:
             if error is not None:
-                self.profile_map = {}
-                self.profile_box.configure(values=[])
-                self.profile_var.set("")
+                tests = unknown_file_choices(error)
+                self.profile_map = {profile_label(p) + TEST_SUFFIX: p for p in tests}
+                self.profile_box.configure(values=list(self.profile_map))
+                self.profile_var.set(next(iter(self.profile_map), ""))
                 self._show_error(error, "Herkenning")
+                if tests:
+                    self.log.info("Onbekend bestand: TEST-keuzes aangeboden")
+                    self.check_original()  # Stage 1 (TEST): the widest search, or the precise reason why not
                 return
             family, variant, profiles, versions = result
             previous = self._profile_key()
