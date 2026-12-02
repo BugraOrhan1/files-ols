@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 CACHE_DIR = "damos_cache"
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # 2: unit of each conversion (burble: degrees of ignition)
 SIZES = {"UBYTE": 1, "SBYTE": 1, "UWORD": 2, "SWORD": 2, "ULONG": 4, "SLONG": 4,
          "A_UINT64": 8, "A_INT64": 8, "FLOAT32_IEEE": 4, "FLOAT64_IEEE": 8}
 FORMATS = {"UBYTE": "B", "SBYTE": "b", "UWORD": "H", "SWORD": "h", "ULONG": "I", "SLONG": "i",
@@ -102,7 +102,7 @@ def parse_details(path: Path) -> dict[str, Any]:
                 head, i = words(i, 5)
                 if len(head) < 5:
                     break
-                conv = {"kind": head[2], "coeffs": None}
+                conv = {"kind": head[2], "coeffs": None, "unit": head[4]}
                 j = i
                 while j < n and not (tokens[j][1] == "/end" and j + 1 < n and tokens[j + 1][1] == "COMPU_METHOD"):
                     if tokens[j][1] in ("COEFFS", "COEFFS_LINEAR"):

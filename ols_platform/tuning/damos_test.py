@@ -43,11 +43,12 @@ PER_ORIGINAL = 2     # tunes per donor original (many versions of one car are no
 _BLOCK_NAME = re.compile(
     r"(?i)(dfc|dfes|dinh|dtc|fid_|^cd[a-z]|diag|obd|^mil|agr|egr|dpf|pflt|gpf|opf|ptflt|soot|rgn|regen|scr|udos|"
     r"udc|urea|adblue|nox|nsc|kat|cat|^doc|lsh|lsv|lsu|o2s|exh|nmax|n_max|nmot_?max|vmax|v_max|vfz_?max|spdlim|"
-    r"revlim|immo|wfs|chk|crc|cs_|checks?um)")
+    r"revlim|ovrspd|overspd|immo|wfs|chk|crc|cs_|checks?um)")
 _BLOCK_TEXT = re.compile(
     r"(?i)(abgasr|partikel|katalys|diagnos|fehler|sonde|harnstoff|adblue|drehzahlbegrenz|begrenzungsdrehzahl|"
     r"geschwindigkeitsbegrenz|hoechstgeschwindigkeit|höchstgeschwindigkeit|emission|recirculation|particulate|"
-    r"catalyst|malfunction|nox|urea|regenerat|obd|wegfahrsperre|immobili|speed limit|rev limit|checksum|pruefsumme)")
+    r"catalyst|malfunction|nox|urea|regenerat|obd|wegfahrsperre|immobili|speed limit|rev limit|checksum|pruefsumme|"
+    r"vmax|v-max|maximaldrehzahl|maximal zul|berdrehzahl|ueberdrehzahl|overspeed)")
 _BLOCK_VERSION = re.compile(r"(?i)(egr|agr|dpf|fap|gpf|opf|adblue|scr|decat|de-cat|kat|cat ?off|lambda ?off|o2|nox|"
                             r"dtc|immo|nmax|vmax|off)")
 _LIMITS = {"UBYTE": (0, 0xFF), "SBYTE": (-0x80, 0x7F), "UWORD": (0, 0xFFFF), "SWORD": (-0x8000, 0x7FFF),

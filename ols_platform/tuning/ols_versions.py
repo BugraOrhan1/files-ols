@@ -135,6 +135,7 @@ COMPONENTS: list[tuple[str, str, re.Pattern]] = [
     )
 ]
 COMPONENT_LABELS = {key: label for key, label, _ in COMPONENTS}
+COMPONENT_LABELS["burble"] = "Burble"  # made by the app from the pops (pops_damos), never learned on its own
 _STAGE = re.compile(r"\b(stage|stag|stufe|stg|st|step|etappe|level|lvl)[ ._-]?([1-4])(?!\d)", re.IGNORECASE)
 # Versions their own author marked as faulty.
 _BAD = re.compile(r"\bbad ?files?\b|\blimp\b|limp ?mode|notlauf|(gives|has|with|copy) errors|\ball problems|"

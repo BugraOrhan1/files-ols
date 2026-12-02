@@ -12,6 +12,7 @@ from typing import Any, Callable
 from .ols_versions import profile_label
 
 TEST_SUFFIX = " (TEST)"
+BURBLE_LABEL = "Burble (pops tot -15°)"
 
 
 def offered(profile: str) -> bool:
@@ -33,6 +34,9 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str]) -> l
     out = [(p, profile_label(p)) for p in proven]
     out += [(p, label) for label, p in version_choices(versions).items()]
     out += [(p, profile_label(p) + TEST_SUFFIX) for p in tests if p not in profiles]
+    if any(p == "pop_bang" for p, _label in out):  # Burble: the pops at -15°, right after them
+        at = next(i for i, (p, _label) in enumerate(out) if p == "pop_bang") + 1
+        out.insert(at, ("burble", BURBLE_LABEL))
     return [(p, label) for p, label in out if offered(p)]
 
 

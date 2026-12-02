@@ -19,7 +19,7 @@ class ChoicesTests(unittest.TestCase):
     def test_order_and_no_pops_with_vmax(self):
         found = C.candidates(["pop_bang+vmax", "stage2", "stage1+vmax", "stage1", "stage1+pop_bang+vmax"], [],
                              ["pop_bang", "vmax"])
-        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "pop_bang", "vmax"])
+        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "pop_bang", "burble", "vmax"])
         self.assertTrue(C.offered("stage2+vmax"))
         self.assertFalse(C.offered("pop_bang+vmax@12"))
 

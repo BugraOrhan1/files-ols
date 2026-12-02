@@ -778,6 +778,12 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
 
     from .strength import POP_MAX, POP_MIN, make_test, scale_result, strength_label, test_allowed
 
+    wanted = split_strength(profile_name.partition("@")[0])[0]
+    if wanted == "burble":  # made from the pops, see pops_damos.burble
+        if strength is not None and round(strength, 3) != 1:
+            raise GenerationRejected("strength_not_available", "Burble heeft een vaste sterkte (-15°); kies Pop & "
+                                     "Bang voor zachter of harder.")
+        profile_name = profile_name.replace("burble", "pop_bang", 1)
     if strength is not None and round(strength, 3) == 1:
         strength = None
     if strength is not None:
@@ -819,6 +825,14 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
             "precies dezelfde tune als een eerdere versie of veranderen veel meer (mogelijk met een stage-tune erin).")
     if strength is not None:
         result = scale_result(data, result, strength, f"Pop & Bang {strength_label(strength)}")
+        changed = _changed_bytes(data, result.output)
+    if wanted in ("pop_bang", "burble"):
+        from .pops_damos import burble, clean_pops, damos_of
+
+        found = damos_of(data, package)
+        result = clean_pops(data, result, package, found)  # pops only: no limiters, Vmax or diagnostics
+        if wanted == "burble":
+            result = burble(data, result, package, found=found)
         changed = _changed_bytes(data, result.output)
     result.identity = dict(result.identity, source=source_of(result),
                            tune_sha256=hashlib.sha256(result.output).hexdigest(), changed_bytes=changed)
