@@ -453,6 +453,16 @@ class TunerApp:
                                           command=self.make_proposal)
         self.proposal_button.pack(side="right")
 
+        # Server: de app ook vanaf een andere pc gebruiken, in de browser (via Tailscale)
+        server_row = ttk.Frame(outer)
+        server_row.pack(side="bottom", fill="x", pady=(8, 0))
+        self.server_button = ttk.Button(server_row, text="Server", command=self.toggle_server)
+        self.server_button.pack(side="left")
+        self.server_var = tk.StringVar(value="Server: uit")
+        ttk.Label(server_row, textvariable=self.server_var, style="Muted.TLabel", wraplength=640).pack(
+            side="left", padx=10)
+        self.web = None
+
         self.message = MessagePanel(outer)
         self.message.frame.pack(fill="x", anchor="n", pady=(16, 0))
 
@@ -460,6 +470,8 @@ class TunerApp:
         self.reload_package()
         self._after_ids["poll"] = self.root.after(1500, self.poll_background)
         self._after_ids["drain"] = self.root.after(120, self._drain)
+        if self.settings.data.get("server") and not synchronous:
+            self._after_ids["server"] = self.root.after(800, self.toggle_server)  # stond aan bij afsluiten
 
     # ----- state ------------------------------------------------------------
     @property
@@ -1042,7 +1054,48 @@ class TunerApp:
 
         self._run("Checksum wordt gecontroleerd…", work, done)
 
+    def toggle_server(self) -> None:
+        """Start or stop the browser access for other PCs (only this PC and Tailscale)."""
+
+        from .web import TuneService, WebServer
+
+        if self.web is not None and self.web.running:
+            self.web.stop()
+            self.web = None
+            self.server_var.set("Server: uit")
+            self.settings.data["server"] = False
+            self.settings.save()
+            self.log.info("Server gestopt")
+            return
+
+        def options(hint: str) -> dict:
+            return dict(self._transfer_options(), hint=hint)
+
+        service = TuneService(self.store, lambda: self.package, options,
+                              lambda: Path(self.settings.data["output_dir"]), self.log)
+        web = WebServer(service, port=int(self.settings.data.get("server_port", 8765)))
+        try:
+            addresses = web.start()
+        except OSError as exc:
+            self.server_var.set(f"Server: uit – {exc}")
+            self.log.error("Server kon niet starten: %s", exc)
+            return
+        self.web = web
+        remote = [a for a in addresses if "127.0.0.1" not in a]
+        if remote:
+            self.server_var.set("Server: actief – op een andere pc in de browser: " + "  ·  ".join(remote)
+                                + "  (via Tailscale)")
+        else:
+            self.server_var.set(f"Server: actief, alleen op deze pc ({addresses[0]}). Start Tailscale en klik "
+                                "twee keer op Server om andere pc's toe te laten.")
+        self.settings.data["server"] = True
+        self.settings.save()
+        self.log.info("Server gestart: %s", ", ".join(addresses))
+
     def close(self) -> None:
+        if self.web is not None:
+            self.web.stop()
+            self.web = None
         self._closed = True
         for after_id in self._after_ids.values():
             try:

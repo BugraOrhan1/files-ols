@@ -130,6 +130,19 @@ class AppTests(unittest.TestCase):
             window.set_checksum_choice(False)
         self.assertEqual(contract_for(self.store.contracts(), "SYNECU-77|65536")["contract"], "UNKNOWN")
 
+    def test_server_button_shows_its_state(self):
+        from unittest import mock
+
+        self.app.settings.data["server_port"] = 0
+        with mock.patch("ols_platform.tuning.web.tailscale_addresses", return_value=[]):
+            self.app.toggle_server()
+        self.assertIn("Server: actief", self.app.server_var.get())
+        self.assertIn("127.0.0.1", self.app.server_var.get())
+        self.assertTrue(self.app.web.running)
+        self.app.toggle_server()
+        self.assertEqual(self.app.server_var.get(), "Server: uit")
+        self.assertIsNone(self.app.web)
+
     def test_pops_harder_or_softer_one_press_at_a_time(self):
         from unittest import mock
 

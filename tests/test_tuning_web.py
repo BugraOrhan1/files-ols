@@ -1,0 +1,88 @@
+"""The app in the browser of another PC: only this PC and Tailscale, all work on this PC."""
+
+import json
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from tuning_fixtures import make_pair  # noqa: E402
+
+from ols_platform.tuning.package import PackageStore, build_package  # noqa: E402
+from ols_platform.tuning.web import TuneService, WebServer, allowed_client  # noqa: E402
+
+
+class AddressTests(unittest.TestCase):
+    def test_only_this_pc_and_tailscale(self):
+        for address in ("127.0.0.1", "100.64.0.1", "100.117.16.25", "100.127.255.254"):
+            self.assertTrue(allowed_client(address), address)
+        for address in ("192.168.1.5", "10.0.0.2", "100.128.0.1", "8.8.8.8", "0.0.0.0", "x"):
+            self.assertFalse(allowed_client(address), address)
+
+
+class ServerTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.pair = make_pair(1)
+        self.store = PackageStore(root / "store")
+        self.store.install(build_package([self.pair, make_pair(2, scale=0.95)]))
+        package = self.store.load_active()
+        self.out = root / "uit"
+        options = {"min_similarity": 0.7, "min_coverage": 1.0, "family_floor": {}}
+        service = TuneService(self.store, lambda: package, lambda hint: dict(options, hint=hint), lambda: self.out)
+        self.web = WebServer(service, port=0)
+        self.addresses = self.web.start(hosts=["127.0.0.1", "192.168.1.5", "0.0.0.0"])
+        self.base = self.addresses[0]
+
+    def tearDown(self):
+        self.web.stop()
+        self.tmp.cleanup()
+
+    def post(self, path, body, headers=None):
+        request = urllib.request.Request(self.base + path, data=body, headers=headers or {}, method="POST")
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return json.loads(response.read())
+
+    def test_never_listens_on_the_network(self):
+        self.assertEqual(len(self.addresses), 1)
+        self.assertTrue(self.base.startswith("http://127.0.0.1:"))
+
+    def test_open_tune_and_download(self):
+        with urllib.request.urlopen(self.base + "/", timeout=10) as response:
+            self.assertIn("OLS Tuner", response.read().decode())
+        opened = self.post("/api/open", self.pair.original, {"X-File-Name": "klant%20auto.bin"})
+        self.assertIn("stage1", [c["profile"] for c in opened["choices"]])
+        self.assertIn("Stage 2 (TEST)", [c["label"] for c in opened["choices"]])
+        token = opened["token"]
+        tuned = self.post("/api/tune", json.dumps({"token": token, "profile": "stage1", "level": 0}).encode())
+        self.assertTrue(tuned["ok"])
+        self.assertFalse(tuned["ready"])  # checksum rule only in the app on this PC
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(f"{self.base}/api/bin?token={token}", timeout=30)
+        self.assertEqual(ctx.exception.code, 400)
+        self.store.set_contract(tuned_family(self.store, self.pair), "FLASH_TOOL_CORRECTS_ON_WRITE", "test: flashprogramma corrigeert")
+        tuned = self.post("/api/tune", json.dumps({"token": token, "profile": "stage1", "level": 0}).encode())
+        self.assertTrue(tuned["ready"])
+        with urllib.request.urlopen(f"{self.base}/api/bin?token={token}", timeout=30) as response:
+            self.assertEqual(response.read(), self.pair.tuned)
+            self.assertIn("klant auto_Stage-1_", response.headers["Content-Disposition"])
+        self.assertEqual(len(list(self.out.glob("*.bin"))), 1)  # also kept on this PC, with its report
+
+    def test_unknown_session_is_refused(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post("/api/tune", json.dumps({"token": "x", "profile": "stage1", "level": 0}).encode())
+        self.assertEqual(ctx.exception.code, 400)
+
+
+def tuned_family(store, pair) -> str:
+    package = store.load_active()
+    return next(f["family_key"] for f in package["families"])
+
+
+if __name__ == "__main__":
+    unittest.main()
