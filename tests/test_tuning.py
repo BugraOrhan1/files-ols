@@ -65,6 +65,30 @@ class RevisionTagTests(unittest.TestCase):
         for label, expected in cases.items():
             self.assertEqual(classify_profile(label), expected, label)
 
+    def test_vmax_means_the_speed_limiter_opened(self):
+        # Library version names (3 Dec 2026) that were learned as Vmax before.
+        cases = {
+            # other limiters: a changed rev limiter is not learned at all, torque/smoke limiters belong to a stage
+            "stage 1 + RPM Limiter MTM version": "other", "Stage_1 VMax_OFF RPM_Limit_Mod": "other",
+            "Stage 1 // Soft Limiter off": "other", "Stage 1 inc Popcorn Limiter": "other",
+            "Torque Limiter": "other", "Stage2 Racing version etwas weniger Ruß limiter": "stage2",
+            "Pop_and_Bang Hardcut_Limiter": "pop_bang+hardcut",
+            # a speed limit set to a speed is no Vmax off
+            "vmax 30km/h special request": "other", "Vmax limited to specific speed (130 km-h)": "other",
+            "Stage1 ECO + Vmax verringert auf 120KM/H": "other", "Vmax 120 mph": "other",
+            "Vmax 155mph": "vmax", "stage 1 vmax off - 8.33sec stock - 0-100 km/h": "stage1+vmax",
+            # Vmax named but left alone
+            "Stage1 = Vmax Serie": "stage1", "stage2 ohne vmax": "stage2", "stage 1 decat (no vmax)": "stage1+cat_off",
+            "TUN_NJA_TYPE_A_VMAX_unchanged": "other", "Vmax Offen": "vmax", "swiftec no speed limiter": "vmax",
+            "stage1pg - vmax - not sure if ok for automatic": "stage1+vmax",
+            # pops named but absent: left out when said alone, not learned when said next to pops
+            "Stage 2 ohne Pops": "stage2", "Stage 2 OPF OFF 98oct zonder pops": "stage2+dpf_off",
+            "pop_and_bang - no pops": "other", "Stage_1 Pop_and_Bang other tuner does not pop": "other",
+            "pop_and_bangs_flames_on_rpm_limit": "other", "Pop & Bang hard": "pop_bang",
+        }
+        for label, expected in cases.items():
+            self.assertEqual(classify_profile(label), expected, label)
+
 
 class LearnAndGenerateTests(unittest.TestCase):
     def setUp(self):

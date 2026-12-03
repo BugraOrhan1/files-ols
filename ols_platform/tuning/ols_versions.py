@@ -121,7 +121,9 @@ COMPONENTS: list[tuple[str, str, re.Pattern]] = [
         ("cat_off", "Lambda/KAT OFF", r"lambda|\bo2\b|\bcat\b|\bkat\b|decat|catalyst|katalysator|kat ?off|cat ?off"),
         ("dtc_off", "DTC OFF", r"\bdtc"),
         ("pop_bang", "Pop & Bang", r"pop|bang|burble|crackle|\bp ?& ?b\b|\bpnb\b"),
-        ("vmax", "Vmax", r"v ?-?max|speed ?limit|limiter|\bspeed ?(off|uit|aus)\b|top ?speed"),
+        # Not 'limiter' alone: rev, torque, smoke and boost limiters were learned as Vmax (389 library tunes,
+        # 3 Dec 2026: 'stage 1 + RPM Limiter', 'Torque Limiter', 'Soft Limiter Off').
+        ("vmax", "Vmax", r"v ?-?max|speed ?limit|\bspeed ?(off|uit|aus)\b|top ?speed"),
         ("launch_control", "Launch control", r"launch|\blc\b"),
         ("hardcut", "Hardcut", r"hard ?cut"),
         ("immo_off", "IMMO OFF", r"immo"),
@@ -147,8 +149,27 @@ _BAD = re.compile(r"\bbad ?files?\b|\blimp\b|limp ?mode|notlauf|(gives|has|with|
 # not added to the emission profiles either: it is simply not learned.
 _HIDDEN_OF = (("egr_off", r"\b(no ?)?(egr|agr)(?!ee)"), ("dpf_off", r"dpf|\b(no ?)?(fap|opf|gpf|rpf)(?=off|\d)|particul"),
               ("cat_off", r"lamda|\bcats\b|\bkats\b|vorkat|racecat|catal[sy]"),
-              ("dtc_off", r"dtcoff|\bp[0-3][0-9a-f]{3}(?![0-9a-f])"))
+              ("dtc_off", r"dtcoff|\bp[0-3][0-9a-f]{3}(?![0-9a-f])"),
+              # a changed rev limiter ('stage 1 + RPM Limiter', 'Soft Limiter Off', 'Stage 1 inc Popcorn Limiter')
+              # is no plain stage either; only a version named hardcut is learned as such
+              ("hardcut", r"(rev|rpm|drehzahl|toeren) ?-?(limit|begrenz)|(soft|neutral|popcorn) ?-?(soft ?-?)?limiter|"
+                          r"limiter ?-?(erh|rais|higher|increas|up\b)"))
 _HIDDEN_OF = tuple((key, re.compile(pattern)) for key, pattern in _HIDDEN_OF)
+# Vmax named but not changed: 'ohne Vmax', 'stage 2 no vmax', 'Vmax Serie', 'VMAX_unchanged' (128 library tunes,
+# 3 Dec 2026). 'no speed limit' stays a Vmax tune: there the limit is gone.
+_NO_VMAX = re.compile(r"\b(no|without|w/o|ohne|zonder|sans|kein|keine|geen|not)\b ?-?v ?-?max|"
+                      r"v ?-?max ?[=:-]? ?(serie|series|original|orig|ori|stock|unchanged|unveraendert|unverändert|"
+                      r"ongewijzigd|origineel|standard|std|not changed|nicht (ge|ver)(ä|ae)ndert)\b")
+# Pops named but absent: 'stage 2 ohne pops', 'zonder pops', and pops versions that do not pop ('pop and bang - no
+# pops', 'does not pop', 'still no pops according to customer'): 40 library tunes, 3 Dec 2026. Said alone, the pops
+# are left out; said next to pops, the version is not learned.
+_NO_POPS = re.compile(r"\b(no|without|w/o|ohne|zonder|sans|kein|keine|geen|not)\b ?-?(pops?|pop ?(and|&|n|en|und) ?"
+                      r"bangs?|p ?& ?b|pnb|crackles?|burbles?)\b|\bdo(es)? ?n.?t pop")
+# A speed in the name of a Vmax tune is a limit set to that speed ('vmax 30km/h special request', 'vmax limited to
+# specific speed (130 km-h)', 'Vmax verringert auf 120KM/H'): 83 library tunes below 200 km/h, 3 Dec 2026. Such a
+# tune is no Vmax off and is not learned. '0-100 km/h' is an acceleration time.
+_SPEED = re.compile(r"(?<![\d.])(?<!0-)(?<!0 - )(\d{2,3}) ?(km ?/ ?h|km ?- ?h|kmh|kph|km h\b|km\b|mph)")
+VMAX_SET_BELOW = 200
 _ORIGINAL = {"original", "orginal", "ori", "org", "stock", "serie", "standard", "origineel"}
 
 
@@ -172,10 +193,18 @@ def classify_profile(name: str) -> str:
     if stage:
         parts.append(f"stage{stage.group(2)}")
         core = core[:stage.start()] + " " + core[stage.end():]
+    core = _NO_VMAX.sub(" ", core)
+    no_pops = bool(_NO_POPS.search(core))
+    core = _NO_POPS.sub(" ", core)
     for key, _label, pattern in COMPONENTS:
         if pattern.search(core):
             parts.append(key)
     if any(key not in parts and pattern.search(normalized) for key, pattern in _HIDDEN_OF):
+        return "other"
+    if no_pops and "pop_bang" in parts:
+        return "other"
+    if "vmax" in parts and any(int(number) * (1.609 if unit == "mph" else 1) < VMAX_SET_BELOW
+                               for number, unit in _SPEED.findall(core)):
         return "other"
     return "+".join(parts) if parts else "other"
 
