@@ -7,6 +7,8 @@ kept, so clicking it is instant."""
 
 from __future__ import annotations
 
+import re
+
 from typing import Any, Callable
 
 from .ols_versions import profile_label
@@ -116,3 +118,33 @@ def check_all(make: Callable[[str], Any], found: list[tuple[str, str]],
         else:
             ok.append((profile, label_of(label, result), result))
     return {"ok": ok, "no": no}
+
+
+_PLACED = re.compile(r"(\d+) van (\d+) wijzigingen geplaatst")
+
+
+def match_info(result) -> tuple[int | None, str]:
+    """(match %, proof) of a made tune, shown with the choice (the user, 3 Dec 2026: at least 90%,
+    preferably 95-100%, and proof that the maps really are in this file)."""
+
+    level = getattr(result, "evidence_level", "")
+    identity = getattr(result, "identity", None) or {}
+    notes = getattr(result, "notes", None) or []
+    if level in ("EXACT", "KNOWN_PAIR"):
+        return 100, "exact deze software: een echte tune van dit origineel"
+    if level == "MULTI_PROJECT":
+        return 100, "deze software: geleerd uit meerdere echte tunes van precies deze software"
+    if str(identity.get("variant", "")).startswith("damos:"):
+        maps = len(getattr(result, "changes", None) or [])
+        return None, f"op kaartnaam via de damos van deze software: {maps} kaarten gevonden en aangepast"
+    placed = [(int(a), int(b)) for a, b in (m.groups() for n in notes for m in [_PLACED.search(n)] if m) if int(b)]
+    if placed:
+        done, total = min(placed, key=lambda x: x[0] / x[1])
+        percent = int(100 * done / total)
+        where = "kaartwijzigingen op identieke originele bytes / bewezen plek gevonden"
+        parts = " (per onderdeel het zwakste)" if len(placed) > 1 else ""
+        return percent, f"{done} van {total} {where}{parts}"
+    coverage = identity.get("coverage")
+    if isinstance(coverage, (int, float)):
+        return int(100 * coverage), "aandeel van de voorbeeldwijzigingen dat in dit bestand gevonden is"
+    return None, ""

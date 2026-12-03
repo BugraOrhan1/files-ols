@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from .choices import label_of, short_reason, try_choice
+from .choices import label_of, match_info, short_reason, try_choice
 from .ols_versions import profile_label
 
 PORT = 8765
@@ -184,7 +184,9 @@ class TuneService:
             return {"ok": False, "profile": profile, "label": label, "reason": short_reason(why), "text": why,
                     "edited": edited}
         session["checked"][profile] = result
-        return {"ok": True, "profile": profile, "label": label_of(label, result), "evidence": result.evidence_level}
+        percent, proof = match_info(result)
+        return {"ok": True, "profile": profile, "label": label_of(label, result), "evidence": result.evidence_level,
+                "match": percent, "proof": proof}
 
     def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
         from .generate import generate
@@ -603,7 +605,7 @@ async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.len
   if(!a.ok&&a.edited){s.innerHTML="";s.disabled=true;$("make").disabled=true;$("newversion").disabled=true;
    $("checking").textContent="";$("pops").hidden=true;show("warn","Dit bestand is al getuned",a.text);return;}
   if(run!==openRun)return;
-  if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label;s.appendChild(o);
+  if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label+(a.match!=null?` – match ${a.match}%`:"");o.title=a.proof||"";s.appendChild(o);
    if(first){first=false;s.value=a.profile;s.disabled=busy;await tune();}else if(!busy)s.disabled=false;}}
  $("checking").textContent=first?"":`${s.options.length} tuning(s) beschikbaar voor dit bestand.`;
  if(first){s.disabled=true;$("make").disabled=true;$("newversion").disabled=true;

@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from .choices import EDITED
+from .choices import EDITED, match_info
 
 FOLDER = "kant-en-klaar"
 OVERVIEW = "overzicht.csv"
@@ -38,6 +38,7 @@ INPUT_TUNED = ("already_tuned", "partially_tuned", "possibly_tuned", "other_modi
 # pops make no sense on a diesel (there 'popcorn' is only a lower rev limit)
 DIESEL = re.compile(r"(?i)(edc|md1|mdg1|\bsid|^sid|dcm|crd|ppd|dcu|dde|dcr|cr2|cr3|mjd|jtd|tdi|hdi|crdi|diesel|"
                     r"denso.*(d4|ad|cd)|ems3155|ems3150)")
+OLD_TEST_REASON = "alleen een TEST mogelijk"
 CONTRACT_EVIDENCE = ("AutoTuner corrigeert de checksum van elk bestand bij laden/schrijven (gebruiker, 30 nov 2026); "
                      "vastgelegd door Kant-en-klaar")
 
@@ -67,16 +68,62 @@ def jobs(root: Path) -> list[dict[str, Any]]:
 
 
 def done_keys(overview: Path) -> set[tuple[str, str]]:
+    """What was tried; a refusal 'only a TEST' of an earlier version is tried again (now measured as TEST)."""
+
     if not overview.exists():
         return set()
     with overview.open(encoding="utf-8", newline="") as handle:
-        return {(row["ecu"], row["software"], row["tuning"]) for row in csv.DictReader(handle, delimiter=";")}
+        return {(row["ecu"], row["software"], row["tuning"]) for row in csv.DictReader(handle, delimiter=";")
+                if row.get("reden") != OLD_TEST_REASON}
+
+
+def upgrade(overview: Path, fields: tuple[str, ...]) -> None:
+    """An overview of an earlier version gets the new columns (rows kept)."""
+
+    if not overview.exists():
+        return
+    with overview.open(encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter=";")
+        if tuple(reader.fieldnames or ()) == fields:
+            return
+        rows = list(reader)
+    tmp = overview.with_suffix(".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields, delimiter=";")
+        writer.writeheader()
+        for row in rows:
+            writer.writerow({k: row.get(k, "") for k in fields})
+    tmp.replace(overview)
+
+
+def coverage(overview: Path, reasons: int = 5) -> dict[str, Any]:
+    """Per tuning: how many ECU softwares are made (proven), TEST, or not possible, and the main reasons."""
+
+    from collections import Counter, defaultdict
+
+    out: dict[str, Any] = defaultdict(lambda: {"gemaakt": 0, "TEST": 0, "kan niet": 0, "redenen": Counter()})
+    if not overview.exists():
+        return {}
+    try:
+        with overview.open(encoding="utf-8", newline="") as handle:
+            for row in csv.DictReader(handle, delimiter=";"):
+                if row.get("reden") == OLD_TEST_REASON:
+                    continue
+                item = out[row["tuning"]]
+                result = row.get("uitkomst", "")
+                if result in item:
+                    item[result] += 1
+                if result == "kan niet":
+                    item["redenen"][(row.get("reden") or "").split(". ")[0][:90]] += 1
+    except (OSError, csv.Error, KeyError):
+        return {}
+    return {tuning: dict(item, redenen=item["redenen"].most_common(reasons)) for tuning, item in out.items()}
 
 
 class ReadyMade:
     """The background builder; ``state()`` is what the page/app shows."""
 
-    FIELDS = ("tijd", "ecu", "software", "tuning", "uitkomst", "bewijs", "bestand", "reden", "origineel")
+    FIELDS = ("tijd", "ecu", "software", "tuning", "uitkomst", "bewijs", "match", "bestand", "reden", "origineel")
 
     def __init__(self, store, package: Callable[[], Any], options: Callable[[str], dict], lock: threading.Lock,
                  last_use: Callable[[], float], log=None, profiles: tuple[str, ...] = FIRST + REST) -> None:
@@ -86,7 +133,7 @@ class ReadyMade:
         self.folder = self.root / FOLDER
         self.stop_event = threading.Event()
         self.thread: threading.Thread | None = None
-        self.counts = {"gemaakt": 0, "kan niet": 0, "overgeslagen": 0}
+        self.counts = {"gemaakt": 0, "TEST": 0, "kan niet": 0, "overgeslagen": 0}
         self.current = ""
         self.started = None
 
@@ -105,7 +152,8 @@ class ReadyMade:
 
     def state(self) -> dict[str, Any]:
         return {"running": bool(self.thread and self.thread.is_alive()), "current": self.current,
-                "counts": dict(self.counts), "folder": str(self.folder)}
+                "counts": dict(self.counts), "folder": str(self.folder),
+                "dekking": coverage(self.folder / OVERVIEW)}
 
     # ----- work --------------------------------------------------------------
     def _say(self, text: str) -> None:
@@ -141,6 +189,7 @@ class ReadyMade:
 
         self.folder.mkdir(parents=True, exist_ok=True)
         overview = self.folder / OVERVIEW
+        upgrade(overview, self.FIELDS)
         done = done_keys(overview)
         fresh = not overview.exists()
         work = jobs(self.root)
@@ -194,8 +243,11 @@ class ReadyMade:
             try:
                 with self.lock:
                     result = self._make(data, profile, package, generate)
-                if result.evidence_level not in PROVEN:
-                    raise GenerationRejected("not_proven", "alleen een TEST mogelijk")
+                percent, proof = match_info(result)
+                row["match"] = "" if percent is None else f"{percent}%"
+                if result.evidence_level not in PROVEN:  # measured, not put in the ready-made folder
+                    self.counts["TEST"] += 1
+                    return dict(row, uitkomst="TEST", bewijs=result.evidence_level, reden=proof[:200])
                 original_path = folder / f"origineel_{sha[:8]}.bin"
                 if not original_path.exists():
                     folder.mkdir(parents=True, exist_ok=True)
@@ -221,8 +273,8 @@ class ReadyMade:
         (the user's AutoTuner corrects every file; see the memory note of 30 Nov 2026)."""
 
         options = self.options("kant-en-klaar.bin")
-        result = generate(data, profile, package, self.store.contracts(), test=False, **options)
+        result = generate(data, profile, package, self.store.contracts(), test=True, **options)
         if not result.integrity["ready_for_use"]:
             self.store.set_contract(result.family_key, "FLASH_TOOL_CORRECTS_ON_WRITE", CONTRACT_EVIDENCE)
-            result = generate(data, profile, package, self.store.contracts(), test=False, **options)
+            result = generate(data, profile, package, self.store.contracts(), test=True, **options)
         return result

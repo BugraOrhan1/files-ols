@@ -84,5 +84,26 @@ class OtherTuneTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "other_modification_present")
 
 
+class MatchProofTests(unittest.TestCase):
+    """Every choice shows its match % and the proof that the maps are in this file."""
+
+    def made(self, level, notes=(), identity=None, changes=()):
+        r = Made(level)
+        r.notes, r.identity, r.changes = list(notes), identity or {}, list(changes)
+        return r
+
+    def test_match_percent_and_proof(self):
+        self.assertEqual(C.match_info(self.made("KNOWN_PAIR"))[0], 100)
+        self.assertEqual(C.match_info(self.made("MULTI_PROJECT"))[0], 100)
+        percent, proof = C.match_info(self.made("DONOR_TRANSFER", ["Overgezet van X", "206 van 206 wijzigingen geplaatst (198 verschoven)."]))
+        self.assertEqual(percent, 100)
+        self.assertIn("206 van 206", proof)
+        combined = self.made("COMBINED", ["Stage 1: 40 van 40 wijzigingen geplaatst (exact).",
+                                          "Vmax: 9 van 10 wijzigingen geplaatst (verschoven)."])
+        self.assertEqual(C.match_info(combined)[0], 90)  # the weakest part counts
+        damos = self.made("TEST", identity={"variant": "damos:EPK"}, changes=[{}, {}, {}])
+        self.assertEqual(C.match_info(damos), (None, "op kaartnaam via de damos van deze software: 3 kaarten gevonden en aangepast"))
+
+
 if __name__ == "__main__":
     unittest.main()

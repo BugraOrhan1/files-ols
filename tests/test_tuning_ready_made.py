@@ -60,12 +60,16 @@ class ReadyMadeTests(unittest.TestCase):
 
             def generate(data, profile, package, contracts, test=False, **options):
                 calls.append((data, profile))
-                self.assertFalse(test)  # never a TEST
+                self.assertTrue(test)  # a TEST is measured, never put in the folder
                 if data.startswith(b"tuned"):
                     raise GenerationRejected("already_tuned", "Dit bestand is al getuned.")
                 if profile == "burble":
                     raise GenerationRejected("burble_no_damos", "Burble kan alleen met een damos.")
-                return Made(data, profile, bool(contracts))
+                made = Made(data, profile, bool(contracts))
+                if data.startswith(b"diesel") and profile == "stage1+vmax":
+                    made.evidence_level = "TEST"
+                    made.notes = ["95 van 100 wijzigingen geplaatst (verschoven)."]
+                return made
 
             def export(result, original, where, name, package):
                 (where / name).write_bytes(result.output)
@@ -80,7 +84,13 @@ class ReadyMadeTests(unittest.TestCase):
                     rows = list(csv.DictReader(handle, delimiter=";"))
                 made = {(r["software"], r["tuning"]) for r in rows if r["uitkomst"] == "gemaakt"}
                 self.assertEqual(made, {("SW_PETROL", "stage1+vmax"), ("SW_PETROL", "pop_bang"),
-                                        ("SW_DIESEL", "stage1+vmax"), ("SW_TWO", "stage1+vmax")})
+                                        ("SW_TWO", "stage1+vmax")})
+                test = [r for r in rows if r["uitkomst"] == "TEST"]
+                self.assertEqual([(r["software"], r["match"]) for r in test], [("SW_DIESEL", "95%")])
+                self.assertFalse((root / R.FOLDER / "EDC17C46" / "SW_DIESEL").exists() and any(
+                    p.name.startswith("Stage") for p in (root / R.FOLDER / "EDC17C46" / "SW_DIESEL").iterdir()))
+                cover = R.coverage(root / R.FOLDER / R.OVERVIEW)
+                self.assertEqual((cover["stage1+vmax"]["gemaakt"], cover["stage1+vmax"]["TEST"]), (2, 1))
                 self.assertNotIn((b"diesel-original!", "pop_bang"), calls)  # no pops on a diesel
                 tuned = [r for r in rows if r["software"] == "SW_TUNED"]
                 self.assertTrue(tuned and all(r["uitkomst"] == "kan niet" for r in tuned))
@@ -92,6 +102,21 @@ class ReadyMadeTests(unittest.TestCase):
                 before = len(calls)
                 builder._loop()  # a restart continues: nothing is made twice
                 self.assertEqual(len(calls), before)
+
+    def test_old_overview_gets_the_new_column_and_old_test_refusals_are_tried_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            overview = Path(tmp) / R.OVERVIEW
+            old = ("tijd", "ecu", "software", "tuning", "uitkomst", "bewijs", "bestand", "reden", "origineel")
+            with overview.open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.writer(handle, delimiter=";")
+                writer.writerow(old)
+                writer.writerow(["t", "E", "S1", "stage1+vmax", "gemaakt", "KNOWN_PAIR", "f.bin", "", "a"])
+                writer.writerow(["t", "E", "S2", "stage1+vmax", "kan niet", "", "", R.OLD_TEST_REASON, "b"])
+            R.upgrade(overview, R.ReadyMade.FIELDS)
+            with overview.open(encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle, delimiter=";"))
+            self.assertEqual((rows[0]["bestand"], rows[0]["match"]), ("f.bin", ""))
+            self.assertEqual(R.done_keys(overview), {("E", "S1", "stage1+vmax")})
 
     def test_waits_while_someone_uses_the_server(self):
         builder = R.ReadyMade(Store(Path(".")), lambda: None, lambda n: {}, threading.Lock(),
