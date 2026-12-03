@@ -52,7 +52,9 @@ class ReadyMadeTests(unittest.TestCase):
             root = Path(tmp)
             library(root, [("SW_PETROL", "MED17.5|16", "a" * 64, b"petrol-original!"),
                            ("SW_DIESEL", "EDC17C46|16", "b" * 64, b"diesel-original!"),
-                           ("SW_TUNED", "MED17.1|16", "c" * 64, b"tuned-original!!")])
+                           ("SW_TUNED", "MED17.1|16", "c" * 64, b"tuned-original!!"),
+                           ("SW_TWO", "EDC17C64|16", "d" * 64, b"tuned-two-first!"),
+                           ("SW_TWO", "EDC17C64|16", "e" * 64, b"good-two-second!")])
             store = Store(root)
             calls = []
 
@@ -78,13 +80,15 @@ class ReadyMadeTests(unittest.TestCase):
                     rows = list(csv.DictReader(handle, delimiter=";"))
                 made = {(r["software"], r["tuning"]) for r in rows if r["uitkomst"] == "gemaakt"}
                 self.assertEqual(made, {("SW_PETROL", "stage1+vmax"), ("SW_PETROL", "pop_bang"),
-                                        ("SW_DIESEL", "stage1+vmax")})
+                                        ("SW_DIESEL", "stage1+vmax"), ("SW_TWO", "stage1+vmax")})
                 self.assertNotIn((b"diesel-original!", "pop_bang"), calls)  # no pops on a diesel
                 tuned = [r for r in rows if r["software"] == "SW_TUNED"]
-                self.assertEqual(sum(c[0] == b"tuned-original!!" for c in calls), 1)  # stops at the first refusal
-                self.assertTrue(all(r["uitkomst"] == "kan niet" for r in tuned))
+                self.assertTrue(tuned and all(r["uitkomst"] == "kan niet" for r in tuned))
+                # a second original of the same software is used when the first one is itself tuned
+                self.assertEqual({(r["tuning"], r["uitkomst"], r["origineel"][:1]) for r in rows
+                                  if r["software"] == "SW_TWO"}, {("stage1+vmax", "gemaakt", "e")})
                 self.assertEqual(store.data, {"MED17|16": "FLASH_TOOL_CORRECTS_ON_WRITE"})
-                self.assertTrue((root / R.FOLDER / "MED17.5" / "SW_PETROL" / "origineel.bin").exists())
+                self.assertTrue((root / R.FOLDER / "MED17.5" / "SW_PETROL" / ("origineel_" + "a" * 8 + ".bin")).exists())
                 before = len(calls)
                 builder._loop()  # a restart continues: nothing is made twice
                 self.assertEqual(len(calls), before)

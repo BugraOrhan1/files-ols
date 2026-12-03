@@ -33,6 +33,8 @@ REST = ("stage1", "stage2", "stage2+vmax", "e85", "start_stop_off")
 PROVEN = ("KNOWN_PAIR", "DONOR_TRANSFER", "EXACT")
 IDLE_SECONDS = 180        # pause while the page or app was used this recently
 MIN_FREE_GB = 300         # stop before the disk gets full
+ORIGINALS = 3             # an 'original' in a project can itself be tuned: then the next one of that software
+INPUT_TUNED = ("already_tuned", "partially_tuned", "possibly_tuned", "other_modification_present")
 # pops make no sense on a diesel (there 'popcorn' is only a lower rev limit)
 DIESEL = re.compile(r"(?i)(edc|md1|mdg1|\bsid|^sid|dcm|crd|ppd|dcu|dde|dcr|cr2|cr3|mjd|jtd|tdi|hdi|crdi|diesel|"
                     r"denso.*(d4|ad|cd)|ems3155|ems3150)")
@@ -50,17 +52,18 @@ def is_diesel(family_key: str) -> bool:
 
 
 def jobs(root: Path) -> list[dict[str, Any]]:
-    """One original per ECU software (variant), the most used software first."""
+    """Per ECU software (variant) up to ``ORIGINALS`` of its originals, the most used software first."""
 
     db = sqlite3.connect(f"file:{root / 'library.sqlite3'}?mode=ro", uri=True)
     try:
         rows = db.execute(
-            "SELECT variant_key, family_key, original_sha256, COUNT(*) AS n FROM pairs "
+            "SELECT variant_key, family_key, GROUP_CONCAT(DISTINCT original_sha256), COUNT(*) AS n FROM pairs "
             "WHERE variant_key IS NOT NULL AND variant_key != 'ecu_only' AND profile NOT IN ('original') "
             "GROUP BY family_key, variant_key ORDER BY n DESC").fetchall()
     finally:
         db.close()
-    return [{"variant": v, "family": f or "onbekend", "sha": s, "pairs": n} for v, f, s, n in rows]
+    return [{"variant": v, "family": f or "onbekend", "shas": (s or "").split(",")[:ORIGINALS], "pairs": n}
+            for v, f, s, n in rows]
 
 
 def done_keys(overview: Path) -> set[tuple[str, str]]:
@@ -158,20 +161,8 @@ class ReadyMade:
                     if shutil.disk_usage(self.folder).free < MIN_FREE_GB * 2**30:
                         self._say("gestopt: minder dan 300 GB vrij op de schijf")
                         return
-                    source = self.root / "originals" / f"{job['sha']}.bin.gz"
-                    try:
-                        data = gzip.decompress(source.read_bytes())
-                    except OSError:
-                        for p in todo:
-                            self._row(writer, handle, ecu=job["family"], software=job["variant"], tuning=p,
-                                      uitkomst="overgeslagen", reden="origineel niet gevonden", origineel=job["sha"])
-                            done.add((job["family"], job["variant"], p))
-                        self.counts["overgeslagen"] += 1
-                        continue
-                    where = self.folder / safe(job["family"].rpartition("|")[0] or job["family"], 40) / \
-                        safe(job["variant"], 70)
-                    original_path = where / "origineel.bin"
-                    tuned_already = False
+                    family = safe(job["family"].rpartition("|")[0] or job["family"], 40)
+                    folder = self.folder / family / safe(job["variant"], 70)
                     for profile in todo:
                         if not self._wait_idle():
                             return
@@ -182,35 +173,48 @@ class ReadyMade:
                                 return
                             package = self.package()
                         self.current = f"{job['family']} {job['variant'][:40]}: {profile_label(profile)}"
-                        row = {"ecu": job["family"], "software": job["variant"], "tuning": profile,
-                               "origineel": job["sha"]}
-                        if tuned_already:
-                            row.update(uitkomst="kan niet", reden="origineel is al getuned")
-                        else:
-                            try:
-                                with self.lock:
-                                    result = self._make(data, profile, package, generate)
-                                if result.evidence_level not in PROVEN:
-                                    raise GenerationRejected("not_proven", "alleen een TEST mogelijk")
-                                if not original_path.exists():
-                                    where.mkdir(parents=True, exist_ok=True)
-                                    original_path.write_bytes(data)
-                                name = f"{safe(profile_label(profile), 40)}_{result.output_sha256[:8]}.bin"
-                                if not (where / name).exists():
-                                    export_result(result, original_path, where, name, package)
-                                row.update(uitkomst="gemaakt", bewijs=result.evidence_level,
-                                           bestand=str((where / name).relative_to(self.folder)))
-                                self.counts["gemaakt"] += 1
-                            except GenerationRejected as exc:
-                                tuned_already = exc.code in EDITED
-                                row.update(uitkomst="kan niet", reden=" ".join(exc.message.split())[:200])
-                                self.counts["kan niet"] += 1
-                            except Exception as exc:  # one file must not stop the rest
-                                row.update(uitkomst="kan niet", reden=f"fout: {exc}"[:200])
-                                self.counts["kan niet"] += 1
+                        row = self._one(job, profile, package, folder, generate, export_result, GenerationRejected)
                         self._row(writer, handle, **row)
                         done.add((job["family"], job["variant"], profile))
         self._say("klaar met alle softwareversies")
+
+    def _one(self, job, profile, package, folder, generate, export_result, GenerationRejected) -> dict[str, Any]:
+        """One tuning for one software: its originals in turn until one is not already tuned."""
+
+        from .ols_versions import profile_label
+
+        row = {"ecu": job["family"], "software": job["variant"], "tuning": profile}
+        for sha in job["shas"]:
+            row["origineel"] = sha
+            try:
+                data = gzip.decompress((self.root / "originals" / f"{sha}.bin.gz").read_bytes())
+            except OSError:
+                row.update(uitkomst="overgeslagen", reden="origineel niet gevonden")
+                continue
+            try:
+                with self.lock:
+                    result = self._make(data, profile, package, generate)
+                if result.evidence_level not in PROVEN:
+                    raise GenerationRejected("not_proven", "alleen een TEST mogelijk")
+                original_path = folder / f"origineel_{sha[:8]}.bin"
+                if not original_path.exists():
+                    folder.mkdir(parents=True, exist_ok=True)
+                    original_path.write_bytes(data)
+                name = f"{safe(profile_label(profile), 40)}_{result.output_sha256[:8]}.bin"
+                if not (folder / name).exists():
+                    export_result(result, original_path, folder, name, package)
+                self.counts["gemaakt"] += 1
+                return dict(row, uitkomst="gemaakt", bewijs=result.evidence_level, reden="",
+                            bestand=str((folder / name).relative_to(self.folder)))
+            except GenerationRejected as exc:
+                row.update(uitkomst="kan niet", reden=" ".join(exc.message.split())[:200])
+                if exc.code not in INPUT_TUNED:  # about the software, not this one file: the next will not help
+                    break
+            except Exception as exc:  # one file must not stop the rest
+                row.update(uitkomst="kan niet", reden=f"fout: {exc}"[:200])
+                break
+        self.counts["kan niet" if row.get("uitkomst") == "kan niet" else "overgeslagen"] += 1
+        return row
 
     def _make(self, data: bytes, profile: str, package, generate):
         """A proven tune; the checksum rule is recorded for its family when it was not yet
