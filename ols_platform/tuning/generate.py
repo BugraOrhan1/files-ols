@@ -161,6 +161,15 @@ def _integrity_like(zone: dict[str, Any]) -> bool:
     return min(len(set(original)), len(set(tuned))) >= 0.5 * min(size, 256)
 
 
+def tune_evidence(hits: int, stock: int, total: int) -> bool:
+    """Do ``hits`` pieces at a tune's values prove that tune is in the file?
+
+    A tuned file holds most pieces of its tune. A few pieces among many at their
+    stock value are another software's stock values that equal a tuned value."""
+
+    return hits > 0 and (hits >= 0.5 * total or (hits >= 3 and hits >= 0.25 * (hits + stock)))
+
+
 def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str, variant_key: str | None = None) -> None:
     if variant_key == "ecu_only":
         # grouped on ECU type only: different software side by side, whose
@@ -173,13 +182,17 @@ def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str, variant_k
               and len(set(bytes.fromhex(zone["tuned"]))) >= 3
               and zone["tuned"] != zone["original"]
               and not _integrity_like(zone)]
-    total, found = Counter(z["label"] for z in usable), Counter()
+    total, found, stock = Counter(z["label"] for z in usable), Counter(), Counter()
     for zone in usable:
-        if data[zone["start"]:zone["end"]].hex() == zone["tuned"]:
+        current = data[zone["start"]:zone["end"]].hex()
+        if current == zone["tuned"]:
             found[zone["label"]] += 1
-    # a tuned file holds most pieces of its tune; one piece alone is usually another
-    # software's stock value (seen: an Ibiza 'VR' read refused for 1 of 40 Stage 1 pieces)
-    zone_hits = sorted(label for label, n in found.items() if n >= 3 or n >= 0.5 * total[label])
+        elif current == zone["original"]:
+            stock[zone["label"]] += 1
+    # a tuned file holds most pieces of its tune; a few pieces among many stock ones are
+    # another software's stock values (seen: an Ibiza 'VR' read, stock in 71 of 165 Stage 1
+    # pieces, refused for the 4 others)
+    zone_hits = sorted(label for label, n in found.items() if tune_evidence(n, stock[label], total[label]))
     if zone_hits:
         raise GenerationRejected(
             "other_modification_present",
@@ -256,7 +269,8 @@ def _layout_confirmed(region: dict[str, Any], data: bytes) -> bool:
 def _check_mixed_input(blob: dict[str, Any], profile: dict[str, Any], data: bytes, profile_name: str,
                        variant_key: str | None = None) -> None:
     label = profile_label(profile_name)
-    tuned_hits = 0
+    tuned_hits = 0     # regions holding exactly a known tuned value: kept as they are when tuning
+    value_hits = 0     # regions whose values only look raised: tuning them again would raise twice
     original_hits = 0
     for region in profile["regions"]:
         current = data[region["start"]:region["end"]].hex()
@@ -271,8 +285,13 @@ def _check_mixed_input(blob: dict[str, Any], profile: dict[str, Any], data: byte
             original_hits += 1
         elif _layout_confirmed(region, data) and _region_looks_tuned(region, data):
             # value-level judgement only where the map is at its proven place
-            tuned_hits += 1
+            value_hits += 1
     total = len(profile["regions"]) or 1
+    if not tune_evidence(tuned_hits + value_hits, original_hits, total):
+        # one exact tuned value among many stock maps is another software's stock value
+        # (seen: an Ibiza 'VR' read, 39 of 40 Stage 1 maps stock); it is kept, not raised again
+        tuned_hits = 0
+    tuned_hits += value_hits
     if tuned_hits and tuned_hits / total >= 0.5:
         raise GenerationRejected(
             "already_tuned",
@@ -294,6 +313,8 @@ def _apply_region(region: dict[str, Any], data: bytes, settings: dict[str, Any])
     for orig_hex, tuned_hex in region["exact"]:
         if current.hex() == orig_hex:
             return bytes.fromhex(tuned_hex), "exact", []
+    if any(current.hex() == tuned_hex for _orig, tuned_hex in region["exact"]):
+        return current, "exact", []  # already the tuned value: kept, never raised a second time
     if region["kind"] != "calibration":
         raise GenerationRejected(
             "patch_region_mismatch",
