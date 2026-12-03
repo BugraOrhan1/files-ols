@@ -41,10 +41,13 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str]) -> l
 
 
 def label_of(label: str, result) -> str:
-    """The shown label says TEST whenever the made tune is one."""
+    """The shown label says TEST exactly when the made tune is one."""
 
-    if getattr(result, "evidence_level", None) == "TEST" and not label.endswith(TEST_SUFFIX):
+    test = getattr(result, "evidence_level", None) == "TEST"
+    if test and not label.endswith(TEST_SUFFIX):
         return label + TEST_SUFFIX
+    if not test and label.endswith(TEST_SUFFIX):  # tried as a TEST, made from a real tune after all
+        return label[:-len(TEST_SUFFIX)]
     return label
 
 

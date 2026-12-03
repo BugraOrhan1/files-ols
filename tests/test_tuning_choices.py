@@ -34,6 +34,7 @@ class ChoicesTests(unittest.TestCase):
                          [("stage1", "Stage 1"), ("pop_bang", "Pop & Bang (TEST)")])
         self.assertEqual(C.short_reason(checked["no"][0][1]), "Rond gebied 0x10 wijkt af")
         self.assertIsNone(C.edited_note(checked["no"]))
+        self.assertEqual(C.label_of("Pop & Bang (TEST)", Made("DONOR_TRANSFER")), "Pop & Bang")
 
     def test_tuned_file_offers_nothing_and_says_what_was_done(self):
         def make(profile):
@@ -63,6 +64,24 @@ class PracticeMemoryTests(unittest.TestCase):
         self.assertEqual(practice_workers(4, 128), 4)
         self.assertEqual(practice_workers(4, 8), 1)
         self.assertEqual(practice_workers(4, None), 1)
+
+
+class OtherTuneTests(unittest.TestCase):
+    def test_one_piece_of_another_tune_is_no_proof(self):
+        from ols_platform.tuning.generate import _check_zones
+
+        def zone(at, label="Stage 1"):
+            return {"label": label, "profile": "stage1", "start": at, "end": at + 8,
+                    "original": bytes(range(at % 7, at % 7 + 8)).hex(), "tuned": bytes([1, 2, 3, 4, 5, 6, 7, at % 250]).hex()}
+
+        zones = [zone(16 * i) for i in range(4)]
+        data = bytearray([0xEE] * 128)
+        data[0:8] = bytes.fromhex(zones[0]["tuned"])  # 1 of 4 pieces: other software's stock value
+        _check_zones({"modification_zones": zones}, bytes(data), "pop_bang")
+        data[16:24] = bytes.fromhex(zones[1]["tuned"])  # 2 of 4: the tune is in the file
+        with self.assertRaises(GenerationRejected) as ctx:
+            _check_zones({"modification_zones": zones}, bytes(data), "pop_bang")
+        self.assertEqual(ctx.exception.code, "other_modification_present")
 
 
 if __name__ == "__main__":

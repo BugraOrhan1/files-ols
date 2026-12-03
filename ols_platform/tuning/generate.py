@@ -7,6 +7,8 @@ with a concrete reason.
 
 from __future__ import annotations
 
+from collections import Counter
+
 import hashlib
 import struct
 from dataclasses import dataclass, field
@@ -165,15 +167,19 @@ def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str, variant_k
         # stock bytes can equal another one's tuned bytes (seen: a BMW M40i
         # MG1CS201 refused for a 'Stage 3 G-Power' end-of-file signature)
         return
-    zone_hits = sorted({
-        zone["label"] for zone in blob.get("modification_zones", [])
-        if zone.get("profile") != profile_name
-        and len(zone["tuned"]) >= 16  # >= 8 bytes: shorter zones match by coincidence
-        and len(set(bytes.fromhex(zone["tuned"]))) >= 3
-        and data[zone["start"]:zone["end"]].hex() == zone["tuned"]
-        and zone["tuned"] != zone["original"]
-        and not _integrity_like(zone)
-    })
+    usable = [zone for zone in blob.get("modification_zones", [])
+              if zone.get("profile") != profile_name
+              and len(zone["tuned"]) >= 16  # >= 8 bytes: shorter zones match by coincidence
+              and len(set(bytes.fromhex(zone["tuned"]))) >= 3
+              and zone["tuned"] != zone["original"]
+              and not _integrity_like(zone)]
+    total, found = Counter(z["label"] for z in usable), Counter()
+    for zone in usable:
+        if data[zone["start"]:zone["end"]].hex() == zone["tuned"]:
+            found[zone["label"]] += 1
+    # a tuned file holds most pieces of its tune; one piece alone is usually another
+    # software's stock value (seen: an Ibiza 'VR' read refused for 1 of 40 Stage 1 pieces)
+    zone_hits = sorted(label for label, n in found.items() if n >= 3 or n >= 0.5 * total[label])
     if zone_hits:
         raise GenerationRejected(
             "other_modification_present",
