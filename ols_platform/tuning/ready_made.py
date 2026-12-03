@@ -73,7 +73,7 @@ def jobs(root: Path) -> list[dict[str, Any]]:
 # Refusals a newer program may solve (3 Dec 2026: Burble from real burble versions, factory values of related
 # software proven by other originals, maps found that moved within their block). Tried again once per
 # program version; any other outcome stays.
-RETRY = (OLD_TEST_REASON, "Burble kan alleen met een damos", "Burble kan niet", "Overzetten: Geen voorbeeld van deze",
+RETRY = (OLD_TEST_REASON, "Overzetten: Geen voorbeeld van deze",
          "Overzetten: Geen betrouwbaar voorbeeld", "konden niet veilig worden geplaatst",
          "Geen voorbeeld van deze software", "Geen betrouwbaar voorbeeld",
          # rows of before REASON_KEPT: the transfer's own reason was cut off behind this one
@@ -95,7 +95,8 @@ def _last_rows(overview: Path) -> dict[tuple[str, str, str], dict[str, str]]:
 
 
 def retry(row: dict[str, str], stamp: str) -> bool:
-    return (row.get("uitkomst") == "kan niet" and row.get("code") != stamp
+    # a Burble that cannot be made is left alone (the user, 3 Dec 2026): a newer program does not try it again
+    return (row.get("uitkomst") == "kan niet" and row.get("code") != stamp and row.get("tuning") != "burble"
             and any(part in (row.get("reden") or "") for part in RETRY))
 
 

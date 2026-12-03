@@ -528,7 +528,8 @@ def _generate_known(data: bytes, profile_name: str, package, contracts: dict | N
         output_sha256=hashlib.sha256(bytes(output)).hexdigest(), changes=changes,
         allowed_ranges=[(c["start"], c["end"]) for c in changes],
         identity={"family": family["ecu_type"], "variant": variant["variant_key"],
-                  "known_pair": chosen["pair_id"], "original_sha256_equal": True},
+                  "known_pair": chosen["pair_id"], "original_sha256_equal": True,
+                  "version_name": chosen["name"]},
         evidence_level="KNOWN_PAIR", integrity=_integrity(family, contracts), notes=notes)
 
 
@@ -773,7 +774,9 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         identity={"family": family["ecu_type"], "variant": variant["variant_key"],
                   "donor_project": donor.get("project"), "donor_vehicle": donor.get("vehicle"),
                   "donor_original": donor["original_sha256"],
-                  "similarity": round(donor["similarity"], 4), "coverage": round(outcome["coverage"], 4)},
+                  "similarity": round(donor["similarity"], 4), "coverage": round(outcome["coverage"], 4),
+                  "identity_confirmed": donor.get("identity_confirmed"),
+                  "version_name": pair.get("tuned_version_name") or ""},
         evidence_level="DONOR_TRANSFER", integrity=_integrity(family, contracts), notes=notes,
     )
 
@@ -795,6 +798,25 @@ def match_line(result: GenerationResult) -> str:
     if result.evidence_level == "COMBINED":
         return "SAMENGESTELD, GEEN EXACTE MATCH: losse tunes samengevoegd; controleer het resultaat in WinOLS."
     return "GELEERD, GEEN EXACTE MATCH: tune uit geleerde regels voor deze software; controleer voor het flashen."
+
+
+def burble_unproven(result: GenerationResult) -> str | None:
+    """Why a Burble made without a damos (from a tuner's burble version) is not sure to work, or None.
+
+    The user (3 Dec 2026): only files that work well; leave Burble where it cannot be made. Without a damos
+    neither -15° nor 'pops only' is measured, so only a tuner's own burble version of this very software
+    counts, and only when its name names nothing but the pops: of 21 such files one ('... mod2_27psi dyno_v2
+    less burble_25psi v3') carried a whole boost tune, and 2 came from other software (75% and 82% similar)."""
+
+    from .ols_versions import pops_only_name
+
+    identity = result.identity
+    name = identity.get("version_name") or ""
+    if result.evidence_level != "KNOWN_PAIR" and not identity.get("identity_confirmed"):
+        return "de burble-versie in de bibliotheek is van andere software"
+    if not pops_only_name(name):
+        return f"de naam van de burble-versie ('{name}') noemt meer dan alleen pops"
+    return None
 
 
 NEW_VERSION_TRIES = 8  # examples tried for a new version whose tune turns out byte-identical to an earlier one
@@ -857,8 +879,8 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
         from .pops_damos import damos_of
 
         own_damos = damos_of(data, package)
-        # With this software's damos: the pops, no later than -15° (pops_damos.burble). Without one: a
-        # real burble version of a tuner ('burble', 'pops -15°'), of this software or transferred.
+        # With this software's damos: the pops, no later than -15° (pops_damos.burble). Without one: only
+        # a tuner's real burble version ('burble', 'pops -15°') of this very software (see burble_unproven).
         burble_by_name = own_damos is None and "@" not in profile_name
         profile_name = profile_name.replace("burble", "pop_bang#burble" if burble_by_name else "pop_bang", 1)
     if strength is not None and round(strength, 3) == 1:
@@ -887,7 +909,7 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
                     "Meer projecten van deze software in de bibliotheek geven meer versies.", exc.details) from exc
             try:
                 if not test or avoid or exc.code in FINAL_CODES or exc.code.startswith("input_") \
-                        or not test_allowed(profile_name):
+                        or not test_allowed(profile_name) or wanted == "burble":  # never a TEST Burble
                     raise
                 result = make_test(data, profile_name, package, contracts, exc, options)
             except GenerationRejected as final:
@@ -895,7 +917,7 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
                     raise
                 raise GenerationRejected(
                     "burble_no_damos", "Burble kan niet: er is geen damos van deze software (voor de ontsteking "
-                    "in graden) en geen echte burble-versie (-15°) van deze of gelijkende software in de "
+                    "in graden) en geen echte burble-versie (-15°) van deze software in de "
                     f"bibliotheek. {final.message}", final.details) from final
         tune = f"tune:{hashlib.sha256(result.output).hexdigest()}"
         changed = _changed_bytes(data, result.output)
@@ -919,6 +941,11 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
         if wanted == "burble" and found is not None:
             result = burble(data, result, package, found=found)
         elif wanted == "burble":
+            why = burble_unproven(result)
+            if why:
+                raise GenerationRejected("burble_no_damos", "Burble kan niet: er is geen damos van deze software "
+                                         f"(voor de ontsteking in graden) en {why}. Alleen een Burble die zeker "
+                                         "werkt wordt gemaakt.")
             result.profile = "burble"
             result.identity = dict(result.identity, burble="version")
             result.notes.append("Burble van een echte burble-versie van een tuner (naam met 'burble' of -15°); "

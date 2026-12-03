@@ -175,8 +175,9 @@ class ReadyMadeTests(unittest.TestCase):
                                  "Profiel Pop & Bang is voor deze softwarevariant niet getraind (beschikbaar: Stage 1). "
                                  "Overzetten: Beste voorbeeld: X (80% gelijk). 4 van", "e", "v1"])
                 writer.writerow(["t", "E", "S2", "stage1+vmax", "TEST", "", "95%", "", "", "b", "v2"])
+            # a Burble that cannot be made is left alone (S3): only S5 is tried again
             self.assertEqual(R.done_keys(overview, "v2"), {("E", "S1", "stage1+vmax"), ("E", "S4", "burble"),
-                                                            ("E", "S2", "stage1+vmax")})
+                                                            ("E", "S3", "burble"), ("E", "S2", "stage1+vmax")})
             self.assertIn(("E", "S3", "burble"), R.done_keys(overview, "v1"))  # same program: not again
             self.assertEqual(R.coverage(overview)["stage1+vmax"]["TEST"], 1)
 

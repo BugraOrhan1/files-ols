@@ -220,6 +220,18 @@ _POP_WORD = re.compile(r"pop|bang|burble|crackle|\bp ?& ?b\b|\bpnb\b")
 _POP_NEAR = 22
 
 
+# power words in a pops version name: the version then holds more than pops (3 Dec 2026: 'mod2_27psi dyno_v2
+# less burble_25psi v3' was a whole boost tune)
+_POWER_WORD = re.compile(r"\d ?(psi|bar|hp|bhp|pk|ps|cv|kw|nm)\b|dyno|boost|\bmod ?\d|turbo|\bst ?\d\b|e85|ethanol")
+
+
+def pops_only_name(name: str) -> bool:
+    """The version name names the pops and nothing else that changes the engine."""
+
+    normalized = re.sub(r"\s+", " ", (name or "").replace("_", " ").strip().lower())
+    return classify_profile(name or "") == "pop_bang" and not _POWER_WORD.search(normalized)
+
+
 def pop_strength(name: str) -> str | None:
     """'burble', 'hard', 'zacht' or None (not said, or both said) from a version name."""
 

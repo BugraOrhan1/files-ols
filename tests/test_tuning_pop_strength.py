@@ -56,6 +56,35 @@ class BurbleWithoutDamosTests(unittest.TestCase):
         self.assertIn("burble-versie", ctx.exception.message)
         self.assertEqual(profile_label("pop_bang#burble"), "Pop & Bang (burble)")
 
+    def test_burble_without_damos_only_from_a_pure_burble_version_of_this_software(self):
+        # the user, 3 Dec 2026: only files that work well; leave Burble where it cannot be made
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from ols_platform.tuning import generate as G
+        from ols_platform.tuning.ols_versions import pops_only_name
+
+        def made(level, **identity):
+            return SimpleNamespace(evidence_level=level, identity=identity)
+
+        self.assertIsNone(G.burble_unproven(made("KNOWN_PAIR", version_name="Burble ON")))
+        self.assertIsNone(G.burble_unproven(made("DONOR_TRANSFER", identity_confirmed="software",
+                                                 version_name="VW Golf (burble (-15Deg))522350 csnone")))
+        self.assertIn("andere software", G.burble_unproven(made("DONOR_TRANSFER", identity_confirmed=None,
+                                                                version_name="Burbles")))
+        self.assertIn("meer dan alleen pops", G.burble_unproven(made(
+            "DONOR_TRANSFER", identity_confirmed="full",
+            version_name="728ZHA_ECU_READ_____mod2_27psi___dyno_v2_less burble_25psi v3")))
+        self.assertFalse(pops_only_name("stage 1 burble"))
+        self.assertTrue(pops_only_name("Pops and Bangs SOFT // 2 Pops and burble"))
+        # never a TEST Burble: the wider search is not even tried
+        tests = []
+        with mock.patch("ols_platform.tuning.pops_damos.damos_of", lambda data, package: None),                 mock.patch.object(G, "_generate", mock.Mock(side_effect=G.GenerationRejected("no_similar_original",
+                                                                                              "Geen voorbeeld."))),                 mock.patch("ols_platform.tuning.strength.make_test", lambda *a, **k: tests.append(a)):
+            with self.assertRaises(G.GenerationRejected) as ctx:
+                G.generate(b"x" * 64, "burble", object(), {}, test=True)
+        self.assertEqual((ctx.exception.code, tests), ("burble_no_damos", []))
+
 
 if __name__ == "__main__":
     unittest.main()
