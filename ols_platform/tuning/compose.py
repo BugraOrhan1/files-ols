@@ -5,7 +5,8 @@ part is made on its own from the same input; the changes are joined when they
 do not contradict each other. An example of part of the combination (Stage 1 +
 Vmax for Stage 1 + Pop & Bang + Vmax) is used as one piece before the separate
 parts are tried. Two parts that want a different value for the
-same 16-bit cell cannot be joined, and nothing is averaged or guessed.
+same 16-bit cell cannot be joined, and nothing is averaged or guessed. The one
+exception is a few such cells set by the separate Pop & Bang tune (``settle``).
 """
 
 from __future__ import annotations
@@ -82,6 +83,35 @@ def join(original: bytes, outputs: Iterable[bytes]) -> tuple[bytes, list[int]]:
                 continue
             result[at:at + len(value)] = value
     return bytes(result), conflicts
+
+
+# The separate tune whose values win a few cells two parts set differently, and how many at most.
+# Measured 3 Dec 2026 on 95 originals with a real Stage 1, Pop & Bang and Stage 1 + Pop & Bang of one
+# tuner: where the two separate tunes set up to about 30 cells differently, the real combination holds
+# the Pop & Bang value in most of them (7 of 11 originals, the Stage 1 value in 1); more cells mean the
+# pops tune changed other things too, and the tuner's choice varies. A user's Golf 8 1.5 TSI: 2 cells.
+PREVAILS = ("pop_bang",)
+PREVAIL_CELLS = 32
+
+
+def settle(original: bytes, outputs: list[bytes], names: list[str]) -> tuple[bytes, list[int], list[int]]:
+    """:func:`join`, after which at most PREVAIL_CELLS contradicting cells that the separate Pop & Bang
+    tune (a piece named exactly ``pop_bang``) sets take its value. Returns (joined image, cells still
+    contradicting, cells given the Pop & Bang value); nothing is settled when any contradiction is
+    between other pieces."""
+
+    joined, conflicts = join(original, outputs)
+    cells = sorted(set(conflicts))
+    winner = next((i for i, name in enumerate(names) if name in PREVAILS), None)
+    if not cells or len(cells) > PREVAIL_CELLS or winner is None:
+        return joined, conflicts, []
+    theirs = changed_cells(original, outputs[winner])
+    if any(cell not in theirs for cell in cells):
+        return joined, conflicts, []
+    result = bytearray(joined)
+    for cell in cells:
+        result[cell:cell + len(theirs[cell])] = theirs[cell]
+    return bytes(result), [], cells
 
 
 def offered(profiles: list[str]) -> list[str]:

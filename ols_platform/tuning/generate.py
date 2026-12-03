@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .identity import _useful, classify_input, library_key, remembered, token_in
-from .compose import groupings, join, offered, parts_of
+from .compose import PREVAILS, groupings, offered, parts_of, settle
 from .exact import known_versions
 from .ols_versions import pop_strength, profile_label, split_strength
 from .package import contract_for, is_named_label
@@ -1000,7 +1000,7 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
                 failure = GenerationRejected(earlier.code, f"{earlier.message} Samenstellen uit losse delen kan "
                                              f"ook niet: {profile_label(name)}: {exc.message}")
             continue
-        output, conflicts = join(data, [p.output for p in pieces])
+        output, conflicts, settled = settle(data, [p.output for p in pieces], way)
         if not conflicts:
             parts, results = way, pieces
             break
@@ -1013,8 +1013,15 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
     else:
         raise failure or GenerationRejected(earlier.code, earlier.message)
     notes = [f"Samengesteld uit losse delen ({', '.join(profile_label(p) for p in parts)}): er is geen voorbeeld van "
-             "deze combinatie. De delen spreken elkaar niet tegen; hun samenwerking is niet bewezen. "
-             "Controleer het resultaat in WinOLS."]
+             "deze combinatie. "
+             + ("De delen spreken elkaar niet tegen; " if not settled else "")
+             + "hun samenwerking is niet bewezen. Controleer het resultaat in WinOLS."]
+    if settled:
+        winner = profile_label(next(p for p in parts if p in PREVAILS))
+        notes.append(f"{len(settled)} cel(len) zetten de delen verschillend (o.a. "
+                     f"{', '.join(f'0x{c:X}' for c in settled[:4])}): daar staat de {winner}-waarde, zoals in het "
+                     f"{winner}-voorbeeld. Gemeten op echte tunes: bij zo weinig botsingen houdt de tuner meestal de "
+                     f"{winner}-waarde. Controleer die plekken in WinOLS.")
     if earlier.code in ("partially_tuned", "possibly_tuned"):
         notes.append("Een voorbeeld van deze combinatie uit een ander project zag hier al aangepaste waarden ("
                      f"{earlier.message.split('. ')[0]}). Dit bestand is byte voor byte een origineel uit de "

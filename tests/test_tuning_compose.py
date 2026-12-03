@@ -8,7 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ols_platform.tuning import generate as g  # noqa: E402
-from ols_platform.tuning.compose import groupings, join, offered, parts_of  # noqa: E402
+from ols_platform.tuning.compose import PREVAIL_CELLS, groupings, join, offered, parts_of, settle  # noqa: E402
 
 DATA = bytes(range(64))
 
@@ -118,6 +118,37 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(out.output, with_bytes({4: 9, 10: 3, 30: 5}))
         self.assertEqual(out.evidence_level, "COMBINED")
         self.assertEqual(out.identity["parts"], ["stage1+vmax", "pop_bang"])
+
+    def test_a_few_cells_set_differently_take_the_pop_and_bang_value(self):
+        stage, pops = with_bytes({4: 9, 10: 3, 21: 6}), with_bytes({4: 0xE3, 20: 0xE3, 30: 5})
+        joined, left, settled = settle(DATA, [stage, pops], ["stage1", "pop_bang"])
+        # cell 4 both, cell 20 (21 by the stage, 20 by the pops): the whole cell as in the pops tune
+        self.assertEqual((left, settled), ([], [4, 20]))
+        self.assertEqual(joined, with_bytes({4: 0xE3, 10: 3, 20: 0xE3, 30: 5}))
+        # Vmax gets no such right; nor do the pops cells when too many contradict
+        self.assertEqual(settle(DATA, [stage, pops], ["stage1", "vmax"])[1:], ([4, 20], []))
+        big = bytes(range(256))
+        cells = range(0, 2 * (PREVAIL_CELLS + 1), 2)
+        stage_big, pops_big = bytearray(big), bytearray(big)
+        for at in cells:
+            stage_big[at], pops_big[at] = 1, 0xE3
+        self.assertEqual(settle(big, [bytes(stage_big), bytes(pops_big)], ["stage1", "pop_bang"])[1:],
+                         (list(cells), []))
+        stage_big[cells[-1]] = big[cells[-1]]  # one fewer: settled
+        self.assertEqual(len(settle(big, [bytes(stage_big), bytes(pops_big)], ["stage1", "pop_bang"])[2]),
+                         PREVAIL_CELLS)
+        # a contradiction between two other pieces is never settled
+        vmax = with_bytes({10: 4})
+        self.assertEqual(settle(DATA, [stage, vmax, pops], ["stage1", "vmax", "pop_bang"])[2], [])
+
+    def test_stage_and_pops_are_joined_with_the_pops_value_in_a_few_cells(self):
+        missing = g.GenerationRejected("no_similar_original", "geen")
+        out = self.run_generate({"stage1+pop_bang": missing, "stage1": result(with_bytes({4: 9, 10: 3})),
+                                 "pop_bang": result(with_bytes({4: 0xE3}))}, "stage1+pop_bang")
+        self.assertEqual(out.output, with_bytes({4: 0xE3, 10: 3}))
+        self.assertEqual(out.evidence_level, "COMBINED")
+        self.assertTrue(any("Pop & Bang-waarde" in n and "0x4" in n for n in out.notes), out.notes)
+        self.assertFalse(any("spreken elkaar niet tegen" in n for n in out.notes))
 
     def test_conflict_of_separate_parts_is_still_refused_without_a_partial_example(self):
         missing = g.GenerationRejected("no_reliable_donor", "geen")
