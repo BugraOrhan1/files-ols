@@ -759,9 +759,12 @@ def _place_by_votes(data: bytes, output: bytearray, placed: list[dict[str, Any]]
     return still
 
 
-def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
+def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False, wider: bool = True,
                 ) -> tuple[bytearray, list[dict[str, Any]], list[dict[str, Any]]]:
-    """Place every donor edit in ``data``. Returns output, placed, missing."""
+    """Place every donor edit in ``data``. Returns output, placed, missing.
+
+    ``wider`` (False for tunes that switch off emission systems: those are never made better) allows
+    fixed settings and maps found by voting (see ``_fixed_value``, ``_place_by_votes``)."""
 
     output = bytearray(data)
     used = bytearray(len(data))  # bytes a change of the donor was placed on (or found present at)
@@ -832,7 +835,7 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
                     if new is not None:
                         result = ("omgerekend", offset, new)
                         break
-                    new = _fixed_value(data[offset:offset + size], orig, tuned)
+                    new = _fixed_value(data[offset:offset + size], orig, tuned) if wider else None
                     if new is not None:
                         result = ("vaste waarde", offset, new)
                         break
@@ -886,7 +889,7 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
                     break
                 # a fixed setting needs its place proven: between placed changes at this same shift,
                 # or with this file's own bytes on one side of it as in the donor
-                new = _fixed_value(data[offset:offset + size], orig, tuned)
+                new = _fixed_value(data[offset:offset + size], orig, tuned) if wider else None
                 if new is not None and (before == after == [delta]
                                         or _context_ok(data, offset - len(item["before"]), item["before"])
                                         or _context_ok(data, offset + size, item["after"])):
@@ -902,7 +905,7 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
             taken.append((offset, offset + size))
             placed.append({"start": offset, "end": offset + size, "donor_start": start, "how": how,
                            "changed_bytes": sum(1 for a, b in zip(new, data[offset:offset + size]) if a != b)})
-        if still:
+        if still and wider:
             still = _place_by_votes(data, output, placed, still, taken, present)
         missing = [{"start": m["start"], "length": m["length"]} for m in still]
     else:
@@ -1455,7 +1458,7 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             return {"status": "failed", "code": "already_tuned",
                     "reason": f"Dit bestand bevat al de wijzigingen van {pair.get('tuned_version_name') or profile} "
                               f"(zoals in project {pair.get('project_name', '')}). Open het originele bestand."}
-        output, placed, missing = place_edits(data, pair["edits"])
+        output, placed, missing = place_edits(data, pair["edits"], wider=uses_map_knowledge(profile))
         if missing and not donor.get("exact_required") and uses_map_knowledge(profile):
             records = load_records(maps_root, donor["original_sha256"], pair.get("tuned_sha256", ""))
             if records:
@@ -1480,7 +1483,8 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
                               f"{pair.get('tuned_version_name') or profile} zitten er al in. Open het originele bestand."}
         present_large = [m for m in present if m["length"] >= 8]
         edit_bytes = sum(len(e[1]) // 2 for e in pair["edits"])
-        if present_large and (donor["similarity"] < SAME_SOFTWARE_SIMILARITY or donor.get("cross_size")):
+        if present_large and uses_map_knowledge(profile) and (
+                donor["similarity"] < SAME_SOFTWARE_SIMILARITY or donor.get("cross_size")):
             places = [(m["start"], m["start"] + m["length"]) for m in present_large]
             proven, by = stock_attested(package, data, places, {donor["original_sha256"]})
             if proven:  # the other software's tuned values are this file's factory values: left as they are
@@ -1521,7 +1525,7 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             # (0, 0) unless one map or row on its own meets its thresholds
             cells, toward = one_map_moved(data, pair["edits"], placed)
         looked_clean = looked_clean and not cells
-        if cells and donor["similarity"] < NEARLY_IDENTICAL or cells and _other_software(donor):
+        if cells and uses_map_knowledge(profile) and (donor["similarity"] < NEARLY_IDENTICAL or _other_software(donor)):
             proven, by = stock_attested(package, data, toward_regions(data, pair["edits"], placed),
                                         {donor["original_sha256"]})
             if proven:  # factory values of related software, not a tune: no reason to refuse

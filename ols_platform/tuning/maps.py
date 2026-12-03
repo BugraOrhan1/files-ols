@@ -36,7 +36,8 @@ EMISSION_PARTS = frozenset({"egr_off", "dpf_off", "adblue_off", "cat_off", "evap
 
 
 def uses_map_knowledge(profile: str) -> bool:
-    return not EMISSION_PARTS.intersection(profile.split("+"))
+    parts = {part.partition("#")[0] for part in profile.partition("@")[0].split("+")}
+    return not EMISSION_PARTS.intersection(parts)
 
 
 def _ranges_overlap(a0: int, a1: int, b0: int, b1: int) -> bool:

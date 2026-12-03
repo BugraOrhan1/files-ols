@@ -67,6 +67,17 @@ class PlacementTests(unittest.TestCase):
         self.assertEqual(out[at:at + 2], bytes([0x20, 0x22]))
         self.assertFalse(missing)
 
+        # emission-off tunes are never made better: no map found by voting for them
+        out, placed, missing = T.place_edits(bytes(ours), edits, wider=False)
+        self.assertNotIn(0x1100, {p["donor_start"] for p in placed})
+        self.assertEqual(out[at:at + 2], cells)
+
+    def test_emission_off_profiles_get_no_fixed_value_and_no_attestation(self):
+        import inspect
+        source = inspect.getsource(T.transfer)
+        self.assertIn("wider=uses_map_knowledge(profile)", source)
+        self.assertEqual(source.count("stock_attested("), source.count("uses_map_knowledge(profile) and"))
+
 
 if __name__ == "__main__":
     unittest.main()

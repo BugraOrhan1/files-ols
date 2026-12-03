@@ -20,7 +20,7 @@ def _run(donors, present_for, how="zelfde plek"):
         calls.append(blob["variant_id"])
         return {"edits": [(i * 16, "00" * 8) for i in range(4)], "tuned_version_name": f"tune {blob['variant_id']}", "project_name": "p"}
 
-    def place_edits(data, edits):
+    def place_edits(data, edits, **_kw):
         vid = calls[-1]
         if vid in present_for:
             return data, [], [{"start": 0, "length": 8, "present": True}]
