@@ -1130,6 +1130,10 @@ def split_integrity(missing: list[dict[str, Any]], edits: list[list[Any]],
 
 TOWARD_CELLS = 8          # recalculated cells that differ from the donor's original ...
 TOWARD_SHARE = 0.85       # ... and lie on the tuned side of it: the file is probably tuned already
+# The same against a donor of this software (same places): stock values of one software differ little, so
+# a lower share is a tune already. Measured 3 Dec 2026: a real Stage 1 file at 0.80 was tuned twice
+# (1275 cells raised further); stock originals against such donors stayed at or below 0.67.
+TOWARD_SHARE_SAME = 0.75
 TOWARD_PROGRESS = 0.25    # a tune moves values this far or further; stock variants differ less
 ONE_MAP_CELLS, ONE_MAP_PROGRESS, ONE_MAP_SHARE = 12, 0.5, 0.95   # the same for a single map on its own
 CLEAN_SHARE = 0.5         # below this share on the tuned side a donor saw no tune
@@ -1617,7 +1621,8 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             continue
         cells, toward = moved_toward_tune(data, pair["edits"], placed)
         looked_clean = cells >= TOWARD_CELLS and toward < CLEAN_SHARE * cells
-        if not (cells >= TOWARD_CELLS and toward >= TOWARD_SHARE * cells):
+        share = TOWARD_SHARE if _other_software(donor) else TOWARD_SHARE_SAME
+        if not (cells >= TOWARD_CELLS and toward >= share * cells):
             # (0, 0) unless one map or row on its own meets its thresholds
             cells, toward = one_map_moved(data, pair["edits"], placed)
         looked_clean = looked_clean and not cells

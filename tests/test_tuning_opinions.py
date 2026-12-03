@@ -101,6 +101,33 @@ class TowardTests(unittest.TestCase):
             outcome = tr.transfer(data, "stage1", package)
         self.assertEqual(outcome.get("code"), "possibly_tuned")
 
+    def test_a_lower_share_on_the_tuned_side_is_a_tune_only_against_the_same_software(self):
+        """25 of 32 cells on the tuned side: below TOWARD_SHARE, above TOWARD_SHARE_SAME."""
+
+        def row(on_the_way):
+            return struct.pack("<8H", *[1000 + 40 * i + (100 if i < on_the_way else -30) for i in range(8)])
+
+        data = row(7) + row(6) * 3
+        pair = {"edits": [[16 * k, ORIGINAL.hex(), UP.hex()] for k in range(4)], "tuned_version_name": "Stage 1"}
+        placed = [{"how": "omgerekend", "start": 16 * k, "end": 16 * k + 16, "donor_start": 16 * k} for k in range(4)]
+        cells, toward = tr.moved_toward_tune(data, pair["edits"], placed)
+        self.assertTrue(tr.TOWARD_SHARE_SAME * cells <= toward < tr.TOWARD_SHARE * cells)
+        self.assertEqual(tr.one_map_moved(data, pair["edits"], placed), (0, 0))
+
+        def outcome(donor):
+            with mock.patch.object(tr, "rank_donors", return_value=[donor]), \
+                    mock.patch.object(tr, "choose_known_pair", return_value=pair), \
+                    mock.patch.object(tr, "tuned_presence", return_value=(0.0, 0)), \
+                    mock.patch.object(tr, "store_root_of", return_value=None), \
+                    mock.patch.object(tr, "place_edits", return_value=(bytearray(data), placed, [])):
+                return tr.transfer(data, "stage1", mock.Mock(path=None), min_coverage=0.0)
+
+        same = {"original_sha256": "d", "variant_id": "v", "similarity": 0.98}
+        self.assertEqual(outcome(same).get("code"), "possibly_tuned")
+        # another software (same places only 60 % alike): its stock values may lie that way
+        other = dict(same, same_offset_similarity=0.6)
+        self.assertEqual(outcome(other)["status"], "ok")
+
     def test_a_later_alarm_after_a_clean_donor_is_a_suspicion(self):
         stock = struct.pack("<8H", *[1000 + 40 * i + (30 if i % 2 else -30) for i in range(8)])
         raised = struct.pack("<8H", *[1100 + 40 * i for i in range(8)])
