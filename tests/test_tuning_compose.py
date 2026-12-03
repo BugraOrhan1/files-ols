@@ -76,6 +76,24 @@ class ComposeTests(unittest.TestCase):
             self.run_generate({"stage1+vmax": g.GenerationRejected("already_tuned", "al")})
         self.assertEqual(ctx.exception.code, "already_tuned")
 
+    def test_a_library_original_is_not_refused_on_another_projects_half_tuned_finding(self):
+        half = g.GenerationRejected("partially_tuned", "2 kaart(en) in dit bestand zijn al aangepast. Open het origineel.")
+        answers = {"stage1+vmax": half, "stage1": result(with_bytes({4: 9})), "vmax": result(with_bytes({20: 8}))}
+        with mock.patch.object(g, "known_versions", return_value=[{"profile": "stage1", "pair_id": "p"}]):
+            out = self.run_generate(answers)
+        self.assertEqual(out.output, with_bytes({4: 9, 20: 8}))
+        self.assertTrue(any("byte voor byte een origineel" in n for n in out.notes))
+        # not a library original: the finding stays the answer
+        with mock.patch.object(g, "known_versions", return_value=[]):
+            with self.assertRaises(g.GenerationRejected) as ctx:
+                self.run_generate(answers)
+        self.assertEqual(ctx.exception.code, "partially_tuned")
+        # fully tuned stays final, also for a library original
+        with mock.patch.object(g, "known_versions", return_value=[{"profile": "stage1", "pair_id": "p"}]):
+            with self.assertRaises(g.GenerationRejected) as ctx:
+                self.run_generate(dict(answers, **{"stage1+vmax": g.GenerationRejected("already_tuned", "al")}))
+        self.assertEqual(ctx.exception.code, "already_tuned")
+
     def test_export_stays_blocked_when_one_part_has_no_checksum_rule(self):
         missing = g.GenerationRejected("no_similar_original", "geen")
         out = self.run_generate({"stage1+vmax": missing, "stage1": result(with_bytes({4: 9})),

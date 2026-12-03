@@ -75,8 +75,15 @@ class PlacementTests(unittest.TestCase):
     def test_emission_off_profiles_get_no_fixed_value_and_no_attestation(self):
         import inspect
         source = inspect.getsource(T.transfer)
+        lines = source.splitlines()
         self.assertIn("wider=uses_map_knowledge(profile)", source)
-        self.assertEqual(source.count("stock_attested("), source.count("uses_map_knowledge(profile) and"))
+        calls = [i for i, line in enumerate(lines) if "stock_attested(" in line or "stock_against_donor(" in line]
+        self.assertEqual(len(calls), 4)
+        for i in calls:  # every attestation sits under a condition that excludes emission-off tunes
+            indent = len(lines[i]) - len(lines[i].lstrip())
+            guard = next(line for line in reversed(lines[:i]) if line.strip().startswith(("if ", "elif "))
+                         and len(line) - len(line.lstrip()) < indent)
+            self.assertIn("uses_map_knowledge(profile)", guard)
 
 
 if __name__ == "__main__":

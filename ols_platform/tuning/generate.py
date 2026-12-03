@@ -693,7 +693,14 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         f"{len(outcome['placed'])} van {len(pair['edits'])} wijzigingen geplaatst ("
         + ", ".join(f"{n} {how}" for how, n in sorted(how_counts.items())) + ").",
     ]
-    if outcome.get("attested"):
+    if outcome.get("attested") and outcome.get("attested_against_donor"):
+        count, projects = outcome["attested"]
+        notes.append(f"{count} plek(ken) van uw bestand staan al (bijna) zoals in de tune van het voorbeeld. Precies "
+                     f"deze bytes staan ook in andere originelen van deze software ({len(projects)} projecten, o.a. "
+                     f"{', '.join(projects[:3])}), minstens twee keer zo vaak als de waarden van het originele "
+                     "voorbeeld: dat zijn de fabriekswaarden, het origineel van het voorbeeld wijkt daar af. Die "
+                     "plekken zijn omgerekend of, waar ze al op het niveau van het voorbeeld staan, gelaten zoals ze zijn.")
+    elif outcome.get("attested"):
         count, projects = outcome["attested"]
         notes.append(f"{count} waarde(n) van uw bestand liggen al richting deze tune, maar staan byte voor byte zo in "
                      f"{len(projects)} andere originelen ({', '.join(projects[:3])}): fabriekswaarden van verwante "
@@ -949,11 +956,26 @@ def _generate(data: bytes, profile_name: str, package, contracts: dict | None = 
         return _generate_single(data, profile_name, package, contracts, **options)
     except GenerationRejected as exc:
         parts = parts_of(profile_name)
-        if not parts or exc.code in ("already_tuned", "partially_tuned", "possibly_tuned",
-                                     "other_modification_present") \
-                or exc.code.startswith("input_"):
+        if not parts or exc.code in ("already_tuned", "other_modification_present") or exc.code.startswith("input_"):
+            raise
+        if exc.code in ("partially_tuned", "possibly_tuned") and not _library_original(data, package):
             raise
         return _compose(data, profile_name, parts, package, contracts, exc, options)
+
+
+def _library_original(data: bytes, package) -> bool:
+    """This file is byte for byte the original of a library project with tunes of it.
+
+    Then an example of a combination from another project that sees a few
+    maps here as already changed (Leon 1.5 TSI, 3 Dec 2026: Stage 1 was made
+    from this very original, Stage 1 + Vmax refused as half tuned) does not
+    decide: the combination is joined from its parts, each of which passed
+    its own checks. Fully tuned (half of a tune present) stays final."""
+
+    try:
+        return bool(known_versions(data, package))
+    except Exception:  # a package without the index (tests): no proof
+        return False
 
 
 def _compose(data: bytes, profile_name: str, parts: list[str], package, contracts: dict | None,
@@ -993,6 +1015,11 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
     notes = [f"Samengesteld uit losse delen ({', '.join(profile_label(p) for p in parts)}): er is geen voorbeeld van "
              "deze combinatie. De delen spreken elkaar niet tegen; hun samenwerking is niet bewezen. "
              "Controleer het resultaat in WinOLS."]
+    if earlier.code in ("partially_tuned", "possibly_tuned"):
+        notes.append("Een voorbeeld van deze combinatie uit een ander project zag hier al aangepaste waarden ("
+                     f"{earlier.message.split('. ')[0]}). Dit bestand is byte voor byte een origineel uit de "
+                     "bibliotheek dat een tuner zelf als origineel gebruikte; daarom is die melding niet beslissend "
+                     "en is de combinatie uit de losse delen gemaakt.")
     for part, result in zip(parts, results):
         notes.extend(f"{profile_label(part)}: {note}" for note in result.notes)
     changes = [dict(c, label=f"{profile_label(part)}: {c.get('label') or ''}".strip())

@@ -748,7 +748,7 @@ def _place_by_votes(data: bytes, output: bytearray, placed: list[dict[str, Any]]
         for item, offset, new, _how in found:
             size = item["length"]
             if new is None:
-                present.append({"start": offset, "length": size})
+                present.append({"start": offset, "length": size, "donor_start": item["start"]})
                 continue
             current = data[offset:offset + size]
             output[offset:offset + size] = new
@@ -857,7 +857,7 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False, w
         shift = offset - start
         used[offset:offset + size] = b"" * size
         if how == "aanwezig":
-            present.append({"start": offset, "length": size})
+            present.append({"start": offset, "length": size, "donor_start": start})
         if how == "aanwezig":
             continue  # already tuned here: reported, never tuned twice
         output[offset:offset + size] = new
@@ -883,13 +883,13 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False, w
                 if any(offset < e and s < offset + size for s, e in taken):
                     continue
                 if data[offset:offset + size] == tuned and tuned != orig:
-                    present.append({"start": offset, "length": size})
+                    present.append({"start": offset, "length": size, "donor_start": start})
                     result = ("present", None)
                     break
                 table = size >= 4 or _is_table(item["before"] + orig + item["after"])
                 new = _recalculate(data[offset:offset + size], orig, tuned) if table and size >= 2 else None
                 if new is ALREADY_TUNED:
-                    present.append({"start": offset, "length": size})
+                    present.append({"start": offset, "length": size, "donor_start": start})
                     result = ("present", None)
                     break
                 if new is not None:
@@ -1280,6 +1280,72 @@ def stock_attested(package, data: bytes, regions: list[tuple[int, int]],
     return False, projects
 
 
+ATTEST_MAJORITY = 2  # same software: this file's bytes in at least this many times more originals than the donor's
+
+
+def stock_against_donor(package, data: bytes, places: list[tuple[int, int, int]], donor_sha: str,
+                        skip: set[str]) -> tuple[bool, list[str]]:
+    """For a donor of the same software: (True, projects) when, at every place ``(start, end,
+    donor_start)`` where this file already holds (or lies toward) the donor's tuned values, this
+    file's bytes occur byte for byte in at least ATTEST_ORIGINALS of the most similar other library
+    originals, and in at least ATTEST_MAJORITY times as many of them as the donor's original bytes
+    there (in the donor's own surroundings or in this file's).
+
+    The nearest originals then hold this file's values as the factory values of its software and
+    the donor's original is the odd one out. Measured on 3 Dec 2026: library originals refused as
+    "partially/possibly tuned" mostly look like that (e.g. 37 originals with this file's bytes
+    against 11 with the donor's); really tuned files never do: their bytes were in no other
+    original at all (0 against 19-37 in every tuned and half-tuned file measured)."""
+
+    import gzip
+
+    root = store_root_of(package)
+    if root is None or not places:
+        return False, []
+    try:
+        theirs = gzip.decompress((Path(root) / "originals" / f"{donor_sha}.bin.gz").read_bytes())
+    except OSError:
+        return False, []
+    windows = []  # per place: this file's bytes, the donor's in its surroundings, the donor's in this file's
+    for start, end, donor_start in places:
+        size = end - start
+        if donor_start < 0 or donor_start + size > len(theirs) or theirs[donor_start:donor_start + size] == data[start:end]:
+            return False, []
+        pad = max(0, (ATTEST_BYTES - size + 1) // 2)
+        lo = max(0, start - pad)
+        windows.append((data[lo:end + pad], theirs[max(0, donor_start - pad):donor_start + size + pad],
+                        data[lo:start] + theirs[donor_start:donor_start + size] + data[end:end + pad]))
+    others = [d for d in rank_donors(package, data, "", None, ATTEST_FLOOR)[:ATTEST_CHECKED]
+              if d["original_sha256"] not in skip and d["original_sha256"] != donor_sha]
+    mine = [0] * len(windows)
+    against = [0] * len(windows)
+    projects: list[str] = []
+    for done, other_donor in enumerate(others, 1):
+        try:
+            other = gzip.decompress((Path(root) / "originals" / f"{other_donor['original_sha256']}.bin.gz").read_bytes())
+        except OSError:
+            continue
+        if other == data:
+            continue
+        hit = False
+        for i, (ours, own, overlay) in enumerate(windows):
+            if ours in other:
+                mine[i] += 1
+                hit = True
+            if own in other or overlay in other:
+                against[i] += 1
+        if hit:
+            project = other_donor.get("project") or other_donor["original_sha256"][:12]
+            if project not in projects:
+                projects.append(project)
+        left = len(others) - done
+        if any(m + left < max(ATTEST_ORIGINALS, ATTEST_MAJORITY * a, a + 1) for m, a in zip(mine, against)):
+            return False, projects  # can no longer win at every place
+    if all(m >= max(ATTEST_ORIGINALS, ATTEST_MAJORITY * a, a + 1) for m, a in zip(mine, against)):
+        return True, projects
+    return False, projects
+
+
 SECOND_OPINIONS = 4       # other donors a transferred tune is compared with
 OPINION_WINDOW = 0.05     # ... when at most this much less similar
 OPINION_MINIMUM = 0.90    # below this agreement on up/down the tunes contradict each other
@@ -1474,6 +1540,7 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             continue
         work += len(pair["edits"])
         attested = None  # (places, projects): factory values of related software, proven by other originals
+        against_donor = False  # ... of this software: its nearest originals hold this file's bytes, not the donor's
         fraction, _large = tuned_presence(data, pair["edits"])
         decides = rank == 0 or best is None
         if decides and fraction >= 0.5:
@@ -1511,6 +1578,13 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             proven, by = stock_attested(package, data, places, {donor["original_sha256"]})
             if proven:  # the other software's tuned values are this file's factory values: left as they are
                 attested = (len(places), by)
+                present_large = []
+        elif present_large and uses_map_knowledge(profile) and all("donor_start" in m for m in present_large):
+            # Same software: only when the donor's original is the odd one out at every place.
+            places = [(m["start"], m["start"] + m["length"], m["donor_start"]) for m in present_large]
+            proven, by = stock_against_donor(package, data, places, donor["original_sha256"], set(exclude or ()))
+            if proven:
+                attested, against_donor = (len(places), by), True
                 present_large = []
         if present_large:
             finding = {"status": "failed", "code": "partially_tuned",
@@ -1553,6 +1627,14 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             if proven:  # factory values of related software, not a tune: no reason to refuse
                 attested = (toward + (attested or (0, []))[0], by)
                 cells = toward = 0
+        elif cells and uses_map_knowledge(profile):
+            starts = {(p["start"], p["end"]): p["donor_start"] for p in placed if p["how"] == "omgerekend"}
+            places = [(s, e, starts[(s, e)]) for s, e in toward_regions(data, pair["edits"], placed)]
+            proven, by = stock_against_donor(package, data, places, donor["original_sha256"], set(exclude or ()))
+            if proven:  # same software, but the donor's original is the odd one out there: no tune in this file
+                attested = (toward + (attested or (0, []))[0], sorted(set((attested or (0, []))[1]) | set(by)))
+                against_donor = True
+                cells = toward = 0
         if cells and _other_software(donor):
             # Measured against another read form or other software: stronger
             # stock values there prove nothing about this file (seen on a
@@ -1584,7 +1666,7 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
         coverage = 1 - missing_bytes / total_bytes if total_bytes else 0.0
         candidate = {"donor": donor, "pair": pair, "output": bytes(output), "placed": placed,
                      "missing": missing, "coverage": coverage, "integrity_fields": fields,
-                     "attested": attested}
+                     "attested": attested, "attested_against_donor": against_donor}
         if best is None or (coverage, donor["similarity"]) > (best["coverage"], best["donor"]["similarity"]):
             best = candidate
         if coverage >= 1.0:
