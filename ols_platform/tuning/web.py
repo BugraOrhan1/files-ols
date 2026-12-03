@@ -172,6 +172,10 @@ class TuneService:
         if label is None:
             raise LookupError("Deze tuning hoort niet bij dit bestand.")
         result, why = try_choice(lambda p: self._prepare(session, p, 0)[0], profile)
+        if result is not None and result.identity.get("on_top_of"):
+            session["tuned"] = True
+        if result is not None and result.evidence_level == "TEST" and session.get("tuned"):
+            result, why = None, "Een TEST wordt niet op een al getuned bestand gezet."
         twin = SAME_AS.get(profile)
         if result is not None and twin in session["candidates"]:
             if twin not in session["checked"]:
@@ -183,6 +187,8 @@ class TuneService:
                 result = None
         if result is None:
             edited = why.startswith("EDITED:")  # the file is tuned: the page says so when nothing can be added
+            if edited:
+                session["tuned"] = True
             why = why.removeprefix("EDITED:")
             return {"ok": False, "profile": profile, "label": label, "reason": short_reason(why), "text": why,
                     "edited": edited}

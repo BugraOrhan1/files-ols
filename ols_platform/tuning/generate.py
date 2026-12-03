@@ -859,15 +859,30 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     tune it holds where that is safe (see :mod:`.on_top`)."""
 
     try:
-        return _generate_checked(data, profile_name, package, contracts, **options)
+        plain = _generate_checked(data, profile_name, package, contracts, **options)
     except GenerationRejected as exc:
         if not on_top or exc.code not in FINAL_CODES:
             raise
         from .on_top import add_on_top
 
         result = add_on_top(data, profile_name, package, contracts, exc, options)
-        result.notes.insert(0, match_line(result))
-        return _checksums_done(data, result)
+    else:
+        # Recalculated cells in a transfer: the file's values differ there from the example's original. When the
+        # file is a tuned version of a library original, the clean way is the addition (a Golf 8 with Stage 1 in
+        # it, 3 Dec 2026: the plain transfer recalculated the 2 ignition cells Stage 1 had changed).
+        if not on_top or plain.evidence_level != "DONOR_TRANSFER"                 or not any(c.get("method") == "omgerekend" for c in plain.changes):
+            return plain
+        from .on_top import add_on_top, addable
+
+        if not addable(profile_name):
+            return plain
+        try:
+            result = add_on_top(data, profile_name, package, contracts,
+                                GenerationRejected("possibly_tuned", ""), options)
+        except GenerationRejected:
+            return plain
+    result.notes.insert(0, match_line(result))
+    return _checksums_done(data, result)
 
 
 def _generate_checked(data: bytes, profile_name: str, package, contracts: dict | None = None, *,

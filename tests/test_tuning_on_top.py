@@ -100,6 +100,22 @@ class OnTopTests(unittest.TestCase):
                 G.generate(tuned, "pop_bang", object(), {})
         self.assertEqual(ctx.exception.message, "Al bewerkt.")
 
+    def test_a_transfer_that_recalculated_cells_becomes_an_addition_when_the_factory_file_is_known(self):
+        tuned = with_cells(with_cells(STOCK, STAGE), {1000: b""})
+        recalculated = made(with_cells(tuned, {**POPS, 1000: b"ww"}), "DONOR_TRANSFER")
+        recalculated.changes = [{"start": 1000, "end": 1100, "method": "omgerekend"}]
+
+        def plain(data, profile_name, package, contracts, **options):
+            return made(with_cells(STOCK, POPS)) if data == STOCK else recalculated
+
+        found = {"data": STOCK, "sha": "s" * 64, "differs": 8, "project": "P.ols", "vehicle": ""}
+        with mock.patch.object(G, "_generate_checked", plain), mock.patch.object(T, "find_base", lambda d, p: found),                 mock.patch("ols_platform.tuning.checksums.CORRECTION_ENABLED", False):
+            result = G.generate(tuned, "pop_bang", object(), {}, on_top=True)
+            self.assertEqual(result.output, with_cells(with_cells(STOCK, STAGE), POPS))  # the pops value, not 0x7777
+            self.assertEqual(G.generate(tuned, "pop_bang", object(), {}).output, recalculated.output)
+        with mock.patch.object(G, "_generate_checked", plain), mock.patch.object(T, "find_base", lambda d, p: None):
+            self.assertIs(G.generate(tuned, "pop_bang", object(), {}, on_top=True), recalculated)  # no factory file
+
     def test_differing_bytes(self):
         self.assertEqual(T.differing_bytes(STOCK, with_cells(STOCK, STAGE), 100), 6)
         self.assertGreater(T.differing_bytes(STOCK, bytes(SIZE), 10), 10)
