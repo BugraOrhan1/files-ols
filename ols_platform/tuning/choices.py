@@ -156,6 +156,9 @@ def match_info(result) -> tuple[int | None, str]:
     if str(identity.get("variant", "")).startswith("damos:"):
         maps = len(getattr(result, "changes", None) or [])
         return None, f"op kaartnaam via de damos van deze software: {maps} kaarten gevonden en aangepast"
+    if identity.get("on_top_of"):
+        return 100, (f"{identity.get('added_cells')} waarden toegevoegd op plekken die de bestaande tune niet (of op "
+                     "hooguit enkele cellen) veranderd had; gemaakt op het fabrieksbestand van deze software")
     placed = [(int(a), int(b)) for a, b in (m.groups() for n in notes for m in [_PLACED.search(n)] if m) if int(b)]
     if placed:
         done, total = min(placed, key=lambda x: x[0] / x[1])
