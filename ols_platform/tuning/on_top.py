@@ -165,6 +165,7 @@ def add_on_top(data: bytes, profile_name: str, package, contracts: dict | None, 
         evidence_level="COMBINED", notes=notes,
         identity=dict(extra.identity, on_top_of=base["sha"], base_differs=base["differs"],
                       added_cells=len(added) + len(settled), present_cells=len(present),
+                      settled_cells=len(settled),
                       part_evidence=extra.evidence_level,
                       tune_sha256=hashlib.sha256(final).hexdigest()),
         integrity={k: v for k, v in extra.integrity.items() if k != "checksum_correction"})

@@ -881,6 +881,11 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
                                 GenerationRejected("possibly_tuned", ""), options)
         except GenerationRejected:
             return plain
+        # Only a tune that touched this tuning's maps makes the addition the better way. A file that merely
+        # differs from the library original elsewhere (a Seat Leon read whose own bytes differ, 3 Dec 2026) is
+        # not a tuned file and keeps the plain transfer.
+        if not result.identity.get("settled_cells") and not result.identity.get("present_cells"):
+            return plain
     result.notes.insert(0, match_line(result))
     return _checksums_done(data, result)
 

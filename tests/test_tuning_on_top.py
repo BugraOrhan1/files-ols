@@ -101,7 +101,7 @@ class OnTopTests(unittest.TestCase):
         self.assertEqual(ctx.exception.message, "Al bewerkt.")
 
     def test_a_transfer_that_recalculated_cells_becomes_an_addition_when_the_factory_file_is_known(self):
-        tuned = with_cells(with_cells(STOCK, STAGE), {1000: b""})
+        tuned = with_cells(with_cells(STOCK, STAGE), {1000: b""})  # the tune set one pops cell
         recalculated = made(with_cells(tuned, {**POPS, 1000: b"ww"}), "DONOR_TRANSFER")
         recalculated.changes = [{"start": 1000, "end": 1100, "method": "omgerekend"}]
 
@@ -113,6 +113,9 @@ class OnTopTests(unittest.TestCase):
             result = G.generate(tuned, "pop_bang", object(), {}, on_top=True)
             self.assertEqual(result.output, with_cells(with_cells(STOCK, STAGE), POPS))  # the pops value, not 0x7777
             self.assertEqual(G.generate(tuned, "pop_bang", object(), {}).output, recalculated.output)
+            # a file whose pops maps nobody touched is not a tuned file: the plain transfer stays
+            self.assertIs(G.generate(with_cells(STOCK, STAGE), "pop_bang", object(), {}, on_top=True),
+                          recalculated)
         with mock.patch.object(G, "_generate_checked", plain), mock.patch.object(T, "find_base", lambda d, p: None):
             self.assertIs(G.generate(tuned, "pop_bang", object(), {}, on_top=True), recalculated)  # no factory file
 
