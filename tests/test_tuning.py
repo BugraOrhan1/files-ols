@@ -184,6 +184,18 @@ class LearnAndGenerateTests(unittest.TestCase):
                                  for i in range(0, len(expected) - 1, 2)), 1)
         self.assertRejected(make_original(7, Variant(ecu="OTHERECU-1", hw="HWX-123456", sw="SWX-999999")),
                             "ecu_not_recognized")
+        # A Bosch software number a tuner typed into the hardware field (3 Dec 2026: 578 library software
+        # versions, e.g. hw_number=10SW039229) is software when the file lacks it, not other hardware.
+        from ols_platform.tuning.generate import missing_numbers
+        self.assertEqual(missing_numbers({"hw_number": {"found": [], "missing": ["10SW039229"]},
+                                          "sw_number": {"found": ["0111222"], "missing": []}}),
+                         ([], ["10SW039229"]))
+        self.assertEqual(missing_numbers({"hw_number": {"found": [], "missing": ["1037551355"]},
+                                          "hw_code": {"found": [], "missing": ["001773"]}}),
+                         (["001773"], ["1037551355"]))
+        self.assertEqual(missing_numbers({"hw_number": {"found": [], "missing": ["0261S04951"]},
+                                          "sw_number": {"found": [], "missing": ["1K0907115AA"]}}),
+                         (["0261S04951"], ["1K0907115AA"]))
         self.assertRejected(make_stage1(base), "already_tuned")
         half = bytearray(base)
         tuned = make_stage1(base)

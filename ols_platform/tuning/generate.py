@@ -13,6 +13,7 @@ import copy
 import dataclasses
 import json
 import hashlib
+import re
 import struct
 from dataclasses import dataclass, field
 from typing import Any
@@ -142,8 +143,7 @@ def _select_variant_now(package, data: bytes) -> tuple[dict, dict, dict]:
     partial.sort(key=lambda item: (
         -sum(len(v["found"]) for v in item[3].values()), item[0]))
     _, family, variant, result = partial[0]
-    hw_missing = [t for f in ("hw_number", "hw_code") for t in result.get(f, {}).get("missing", [])]
-    sw_missing = [t for f in ("sw_number", "sw_version") for t in result.get(f, {}).get("missing", [])]
+    hw_missing, sw_missing = missing_numbers(result)
     if hw_missing and not sw_missing:
         raise GenerationRejected(
             "other_hardware",
@@ -157,6 +157,20 @@ def _select_variant_now(package, data: bytes) -> tuple[dict, dict, dict]:
         "voor deze variant is nog niet gevalideerd; werk de bibliotheek bij met projecten van "
         "deze software.",
     )
+
+
+# Bosch software numbers that tuners typed into a project's hardware field (578 library software versions,
+# 3 Dec 2026, e.g. hw_number=10SW039229): when such a number is not in the file, the software differs.
+_SOFTWARE_NUMBER = re.compile(r"(?i)10SW\d{6}|103[79]\d{6}")
+
+
+def missing_numbers(result: dict[str, dict[str, list[str]]]) -> tuple[list[str], list[str]]:
+    """(hardware, software) numbers of a partly matching software variant that are not in the file."""
+
+    hw = [t for f in ("hw_number", "hw_code") for t in result.get(f, {}).get("missing", [])]
+    sw = [t for f in ("sw_number", "sw_version") for t in result.get(f, {}).get("missing", [])]
+    return ([t for t in hw if not _SOFTWARE_NUMBER.fullmatch(t)],
+            sw + [t for t in hw if _SOFTWARE_NUMBER.fullmatch(t)])
 
 
 def _integrity_like(zone: dict[str, Any]) -> bool:
