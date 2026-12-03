@@ -105,5 +105,24 @@ class MatchProofTests(unittest.TestCase):
         self.assertEqual(C.match_info(damos), (None, "op kaartnaam via de damos van deze software: 3 kaarten gevonden en aangepast"))
 
 
+class SameFileTests(unittest.TestCase):
+    def test_burble_equal_to_pops_is_not_offered(self):
+        from types import SimpleNamespace
+
+        from ols_platform.tuning.choices import check_all
+
+        files = {"pop_bang": b"pops-15", "burble": b"pops-15", "stage1": b"s1"}
+        made = check_all(lambda p: SimpleNamespace(output=files[p], evidence_level="KNOWN_PAIR", identity={},
+                                                   notes=[]),
+                         [("stage1", "Stage 1"), ("pop_bang", "Pop & Bang"), ("burble", "Burble")])
+        self.assertEqual([p for p, _l, _r in made["ok"]], ["stage1", "pop_bang"])
+        self.assertIn("hetzelfde bestand", made["no"][0][1])
+        files["burble"] = b"pops-15-other"
+        made = check_all(lambda p: SimpleNamespace(output=files[p], evidence_level="KNOWN_PAIR", identity={},
+                                                   notes=[]),
+                         [("pop_bang", "Pop & Bang"), ("burble", "Burble")])
+        self.assertEqual([p for p, _l, _r in made["ok"]], ["pop_bang", "burble"])
+
+
 if __name__ == "__main__":
     unittest.main()

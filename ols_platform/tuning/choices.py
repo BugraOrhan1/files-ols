@@ -111,6 +111,10 @@ def check_all(make: Callable[[str], Any], found: list[tuple[str, str]],
         if progress:
             progress(number, len(found))
         result, why = try_choice(make, profile)
+        if result is not None:
+            why = same_as(profile, result, {p: r for p, _l, r in ok})
+            if why:
+                result = None
         if result is None:
             no.append((label, why))
             if why.startswith("EDITED:"):  # already tuned: nothing is offered on top of it
@@ -118,6 +122,23 @@ def check_all(make: Callable[[str], Any], found: list[tuple[str, str]],
         else:
             ok.append((profile, label_of(label, result), result))
     return {"ok": ok, "no": no}
+
+
+SAME_AS = {"burble": "pop_bang"}  # a choice not shown when it gives exactly the file of this other choice
+
+
+def same_as(profile: str, result, made: dict[str, Any]) -> str | None:
+    """Why ``result`` is not offered: the same file as another choice (Burble when the only pops example
+    already is a -15° version), else None."""
+
+    other = SAME_AS.get(profile)
+    twin = made.get(other) if other else None
+    if twin is None or getattr(twin, "output", None) != getattr(result, "output", b""):
+        return None
+    from .ols_versions import profile_label
+
+    return (f"{profile_label(profile)} geeft precies hetzelfde bestand als {profile_label(other)}: het pops-"
+            "voorbeeld is zelf al een -15°-versie. Kies Pop & Bang.")
 
 
 _PLACED = re.compile(r"(\d+) van (\d+) wijzigingen geplaatst")

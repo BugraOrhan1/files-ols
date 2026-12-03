@@ -22,6 +22,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import re
+import threading
 import struct
 from array import array
 from collections import Counter
@@ -167,6 +168,21 @@ def sizes_compatible(a: int, b: int, forms: set[int] | frozenset[int] = frozense
     return all(n % CROSS_SIZE_ALIGN <= CROSS_SIZE_HEADER or n in forms for n in (a, b))
 
 
+_SEEN = threading.local()
+
+
+def _found_cache(data: bytes) -> dict[bytes, bool]:
+    """Per thread: snippet -> found in ``data``. Every choice of a file ranks the donors again and many
+    donors share snippets; searching 8 MB once per snippet instead of per donor and per choice."""
+
+    held = getattr(_SEEN, "data", None)
+    if held is not data:
+        if held is None or len(held) != len(data) or held != data:
+            _SEEN.found, _SEEN.prescreen = {}, None
+        _SEEN.data = data
+    return _SEEN.found
+
+
 def shifted_similarity(data: bytes, anchor_blob: bytes, give_up_below: float = 0.3) -> float:
     """Fraction of the donor's anchor snippets found anywhere in ``data``.
     Stops after a quarter, spread over the whole donor, when that already
@@ -178,8 +194,12 @@ def shifted_similarity(data: bytes, anchor_blob: bytes, give_up_below: float = 0
     snippets = [s for phase in range(4) for s in snippets[phase::4]]
     found = 0
     quarter = max(1, len(snippets) // 4)
+    seen = _found_cache(data)
     for index, snippet in enumerate(snippets, 1):
-        if snippet in data:
+        hit = seen.get(snippet)
+        if hit is None:
+            hit = seen[snippet] = snippet in data
+        if hit:
             found += 1
         if index == quarter and found / quarter < give_up_below:
             return found / len(snippets)
@@ -215,6 +235,10 @@ def prescreen(package, data: bytes) -> list[float]:
     140,000), so the few that get a full comparison are the right ones and
     not the first ones of a long list."""
 
+    _found_cache(data)  # resets the per-thread results when ``data`` is another file
+    memo = getattr(_SEEN, "prescreen", None)
+    if memo is not None and memo[0] is package:
+        return memo[1]
     keys, starts, wanted = _anchor_index(package)
     found: set[int] = set()
     for shift in range(8):
@@ -225,6 +249,7 @@ def prescreen(package, data: bytes) -> list[float]:
     for i in range(len(starts) - 1):
         own = keys[starts[i]:starts[i + 1]]
         out.append(sum(k in found for k in own) / len(own) if own else 0.0)
+    _SEEN.prescreen = (package, out)
     return out
 
 
@@ -542,6 +567,41 @@ def _recalculate(current: bytes, orig: bytes, tuned: bytes, width: int = 0) -> b
     return struct.pack(f"{fmt}{count}H", *out)
 
 
+FIXED_BYTE_STEP = 24       # a byte cell of the same kind of table lies this close to the donor's (signed)
+
+
+def _fixed_value(current: bytes, orig: bytes, tuned: bytes) -> bytes | None:
+    """The donor set every changed cell to one value (e.g. the ignition on overrun to -15° in a pops
+    tune): that is a setting, not a ratio, so the same value here. Only when this file's cells are the
+    same kind of table as the donor's original (each cell close to it); unchanged cells stay."""
+
+    if len(current) != len(orig) or len(orig) != len(tuned) or len(orig) < 2 or orig == tuned:
+        return None
+    for width in (1, 2):
+        if len(tuned) % width:
+            continue
+        changed = [tuned[i:i + width] for i in range(0, len(tuned), width) if orig[i:i + width] != tuned[i:i + width]]
+        if len(changed) >= 2 and len(set(changed)) == 1:  # several changed cells, all set to one value
+            break
+    else:
+        return None
+    if width == 1:
+        for c, o in zip(current, orig):
+            if abs((c - o + 128) % 256 - 128) > FIXED_BYTE_STEP:
+                return None
+    else:
+        fmt = "<" if _endian(orig) == "little" else ">"
+        count = len(orig) // 2
+        for c, o in zip(struct.unpack(f"{fmt}{count}H", current), struct.unpack(f"{fmt}{count}H", orig)):
+            if abs(c - o) > max(VALUE_TOLERANCE * o, 16):
+                return None
+    out = bytearray(current)
+    for i in range(0, len(orig), width):
+        if orig[i:i + width] != tuned[i:i + width]:
+            out[i:i + width] = tuned[i:i + width]
+    return bytes(out)
+
+
 def _context_ok(data: bytes, offset: int, expected: bytes) -> bool:
     if not expected or offset < 0:
         return False
@@ -559,11 +619,152 @@ def _is_table(window: bytes) -> bool:
     return min(_roughness(_words(window, e)) for e in ("little", "big")) <= 0.25
 
 
+VOTE_CHUNK, VOTE_STEP = 8, 4  # pieces of an edit's donor surroundings searched in this file
+VOTE_WINDOW = 0x40000         # ... this far around where its placed neighbours put it
+VOTE_HITS = 4                 # a piece found more often than this says nothing
+VOTE_GAP = 0x400              # changes this close together belong to one map (one shift) ...
+VOTE_WHOLE = 64               # ... but a change this long is a whole table (row) of its own
+VOTE_MIN, VOTE_LEAD = 3, 2.0  # pieces agreeing on a shift, and how far ahead of the next shift
+VOTE_BUDGET = 20000           # searches per transfer at most (a file with no good donor stays quick)
+
+
+def _try_shift(data: bytes, group: list[dict[str, Any]], delta: int, taken: list[tuple[int, int]]):
+    """[(item, offset, new bytes or None when already tuned, how)] for a group at ``delta``; "taken" when a
+    change there overlaps one placed already (e.g. an earlier copy of the table); None when a change does
+    not fit there (outside the file or failing the cell checks)."""
+
+    out = []
+    for item in group:
+        start, size, orig, tuned = item["start"], item["length"], item["orig"], item["tuned"]
+        offset = start + delta
+        if offset < 0 or offset + size > len(data):
+            return None
+        if any(offset < e and s < offset + size for s, e in taken):
+            return "taken"
+        current = data[offset:offset + size]
+        if current == tuned:
+            out.append((item, offset, None, "aanwezig"))
+            continue
+        if current == orig:
+            out.append((item, offset, tuned, "verschoven"))
+            continue
+        table = size >= 4 or _is_table(item["before"] + orig + item["after"])
+        new = _recalculate(current, orig, tuned) if table and size >= 2 else None
+        if new is ALREADY_TUNED:
+            out.append((item, offset, None, "aanwezig"))
+            continue
+        if new is not None:
+            out.append((item, offset, new, "omgerekend"))
+            continue
+        new = _fixed_value(current, orig, tuned)
+        if new is None:
+            return None
+        out.append((item, offset, new, "vaste waarde"))
+    return out
+
+
+def _place_by_votes(data: bytes, output: bytearray, placed: list[dict[str, Any]], items: list[dict[str, Any]],
+                    taken: list[tuple[int, int]], present: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Third pass: a map that moved within its block (other software puts other data in between). Every
+    8-byte piece of the donor's bytes of a map and around its changes that occurs at most a few times near
+    the placed neighbours votes for a shift; the changes of one map must agree on one clear winner. There
+    every cell gets the same checks as elsewhere (identical, recalculated within tolerance, or a fixed
+    setting of the same kind of table). Equal winners are taken only when every one of them passes those
+    checks (copies of one table); then the free one with the most votes, the most bytes like the donor's
+    original and the nearest. Returns the changes still not placed."""
+
+    shifts = sorted((p["donor_start"], p["start"] - p["donor_start"]) for p in placed)
+    if not shifts:
+        return items
+    groups: list[list[dict[str, Any]]] = []
+    for item in sorted(items, key=lambda m: m["start"]):
+        whole = item["length"] >= VOTE_WHOLE or (groups and groups[-1][-1]["length"] >= VOTE_WHOLE)
+        if groups and not whole and item["start"] - (groups[-1][-1]["start"] + groups[-1][-1]["length"]) <= VOTE_GAP:
+            groups[-1].append(item)
+        else:
+            groups.append([item])
+    still: list[dict[str, Any]] = []
+    budget = [VOTE_BUDGET]
+
+    def vote(group: list[dict[str, Any]]) -> bool:
+        """Place one group at its winning shift; False (nothing written) when there is no clear one."""
+
+        if budget[0] <= 0:
+            return False
+        start0 = group[0]["start"]
+        near = [d for s, d in shifts if s <= start0][-1:] or [shifts[0][1]]
+        lo, hi = max(0, start0 + near[0] - VOTE_WINDOW), min(len(data), start0 + near[0] + VOTE_WINDOW)
+        votes: Counter = Counter()
+        for item in group:
+            size = item["length"]
+            for ctx, base in ((item["before"], -len(item["before"])), (item["orig"], 0), (item["after"], size)):
+                for k in range(0, len(ctx) - VOTE_CHUNK + 1, VOTE_STEP):
+                    chunk = ctx[k:k + VOTE_CHUNK]
+                    if len(set(chunk)) <= 2:
+                        continue  # zeros and fills are everywhere
+                    budget[0] -= 1
+                    found, pos = [], data.find(chunk, lo, hi)
+                    while pos != -1 and len(found) <= VOTE_HITS:
+                        found.append(pos)
+                        pos = data.find(chunk, pos + 1, hi)
+                    if 0 < len(found) <= VOTE_HITS:
+                        for at in found:
+                            votes[at - base - k - item["start"]] += 1
+        ranked = votes.most_common()
+        if not ranked or ranked[0][1] < VOTE_MIN:
+            return False
+        rivals = [d for d, n in ranked if n * VOTE_LEAD > ranked[0][1]]  # the winner and every close one
+        tries = [(d, _try_shift(data, group, d, taken)) for d in rivals]
+        if any(found is None for _d, found in tries):
+            return False  # no clear winner, or a close rival that is no copy of this table
+        free = [(d, found) for d, found in tries if found != "taken"]
+        if not free:
+            # Every copy of this table here is taken: this file has fewer copies than the donor. When a
+            # copy already holds exactly what this change would write, the change is done there.
+            for d in rivals:
+                again = _try_shift(data, group, d, [])
+                if again not in (None, "taken") and all(
+                        new is not None and bytes(output[off:off + len(new)]) == new for _i, off, new, _h in again):
+                    for item, offset, new, _how in again:
+                        placed.append({"start": offset, "end": offset + len(new), "donor_start": item["start"],
+                                       "how": "kopie al gezet", "changed_bytes": 0})
+                    return True
+            return False
+
+        def same_bytes(d: int) -> int:
+            return sum(a == b for item in group
+                       for a, b in zip(data[item["start"] + d:item["start"] + d + item["length"]], item["orig"]))
+
+        # most votes, then the copy most like the donor's original, then the nearest
+        _delta, found = min(free, key=lambda t: (-votes[t[0]], -same_bytes(t[0]), abs(t[0] - near[0])))
+        for item, offset, new, _how in found:
+            size = item["length"]
+            if new is None:
+                present.append({"start": offset, "length": size})
+                continue
+            current = data[offset:offset + size]
+            output[offset:offset + size] = new
+            taken.append((offset, offset + size))
+            placed.append({"start": offset, "end": offset + size, "donor_start": item["start"], "how": _how,
+                           "changed_bytes": sum(1 for a, b in zip(new, current) if a != b)})
+        return True
+
+    for group in groups:
+        if vote(group):
+            continue
+        # changes that cannot agree on one shift (e.g. copies of a table, further apart here): each on its own
+        for item in group:
+            if len(group) == 1 or not vote([item]):
+                still.append(item)
+    return still
+
+
 def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
                 ) -> tuple[bytearray, list[dict[str, Any]], list[dict[str, Any]]]:
     """Place every donor edit in ``data``. Returns output, placed, missing."""
 
     output = bytearray(data)
+    used = bytearray(len(data))  # bytes a change of the donor was placed on (or found present at)
     placed: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     present: list[dict[str, Any]] = []
@@ -620,25 +821,32 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
             table = size >= 4 or _is_table(before + orig + after)
             for offset in anchors:
                 if data[offset:offset + size] == tuned and tuned != orig:
-                    present.append({"start": offset, "length": size})
                     result = ("aanwezig", offset, tuned)
                     break
             for offset in (anchors if table and result is None else ()):  # switches/code are never scaled
                 if 0 <= offset and offset + size <= len(data):
                     new = _recalculate(data[offset:offset + size], orig, tuned)
                     if new is ALREADY_TUNED:
-                        present.append({"start": offset, "length": size})
                         result = ("aanwezig", offset, tuned)
                         break
                     if new is not None:
                         result = ("omgerekend", offset, new)
                         break
+                    new = _fixed_value(data[offset:offset + size], orig, tuned)
+                    if new is not None:
+                        result = ("vaste waarde", offset, new)
+                        break
+        if result is not None and any(used[result[1]:result[1] + size]):
+            result = None  # another change of the donor is there already (copies of one table): look further
         if result is None:
             missing.append({"start": start, "length": size, "orig": orig, "tuned": tuned,
                             "before": before, "after": after})
             continue
         how, offset, new = result
         shift = offset - start
+        used[offset:offset + size] = b"" * size
+        if how == "aanwezig":
+            present.append({"start": offset, "length": size})
         if how == "aanwezig":
             continue  # already tuned here: reported, never tuned twice
         output[offset:offset + size] = new
@@ -650,7 +858,7 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
     if missing and placed and not exact_only:
         anchors_by_start = sorted((p["donor_start"], p["start"] - p["donor_start"]) for p in placed)
         still = []
-        taken = [(p["start"], p["end"]) for p in placed]
+        taken = [(p["start"], p["end"]) for p in placed] + [(p["start"], p["start"] + p["length"]) for p in present]
         for item in missing:
             start, orig, tuned, size = item["start"], item["orig"], item["tuned"], item["length"]
             before = [d for s, d in anchors_by_start if s < start][-1:]
@@ -674,19 +882,29 @@ def place_edits(data: bytes, edits: list[list[Any]], exact_only: bool = False,
                     result = ("present", None)
                     break
                 if new is not None:
-                    result = (offset, new)
+                    result = (offset, new, "omgerekend")
+                    break
+                # a fixed setting needs its place proven: between placed changes at this same shift,
+                # or with this file's own bytes on one side of it as in the donor
+                new = _fixed_value(data[offset:offset + size], orig, tuned)
+                if new is not None and (before == after == [delta]
+                                        or _context_ok(data, offset - len(item["before"]), item["before"])
+                                        or _context_ok(data, offset + size, item["after"])):
+                    result = (offset, new, "vaste waarde")
                     break
             if result is None:
-                still.append({"start": start, "length": size})
+                still.append(item)
                 continue
             if result[0] == "present":
                 continue
-            offset, new = result
+            offset, new, how = result
             output[offset:offset + size] = new
             taken.append((offset, offset + size))
-            placed.append({"start": offset, "end": offset + size, "donor_start": start, "how": "omgerekend",
+            placed.append({"start": offset, "end": offset + size, "donor_start": start, "how": how,
                            "changed_bytes": sum(1 for a, b in zip(new, data[offset:offset + size]) if a != b)})
-        missing = still
+        if still:
+            still = _place_by_votes(data, output, placed, still, taken, present)
+        missing = [{"start": m["start"], "length": m["length"]} for m in still]
     else:
         missing = [{"start": m["start"], "length": m["length"]} for m in missing]
     placed.sort(key=lambda p: p["start"])
@@ -992,6 +1210,65 @@ def _progress(data: bytes, edits: list[list[Any]], placed: list[dict[str, Any]],
     return out
 
 
+ATTEST_ORIGINALS = 2      # other library originals that hold the same bytes make them factory values ...
+ATTEST_CHECKED = 40       # ... looked for in this many of the most similar originals (any tuning)
+ATTEST_BYTES = 24         # bytes searched per place: the cells with this file's own bytes around them
+ATTEST_FLOOR = 0.3
+
+
+def toward_regions(data: bytes, edits: list[list[Any]], placed: list[dict[str, Any]]) -> list[tuple[int, int]]:
+    """The recalculated places whose values already lie on the way to the donor's tune."""
+
+    items = [item for item in placed if item["how"] == "omgerekend"]
+    out = set()
+    for fmt in ("<H", ">H"):
+        for item, row in zip(items, _progress(data, edits, placed, fmt)):
+            if any(v >= TOWARD_PROGRESS for v in row):
+                out.add((item["start"], item["end"]))
+    return sorted(out)
+
+
+def stock_attested(package, data: bytes, regions: list[tuple[int, int]],
+                   skip: set[str]) -> tuple[bool, list[str]]:
+    """(True, projects) when the bytes of ``data`` at every region occur byte for byte in at least
+    ATTEST_ORIGINALS other library originals of other projects: the factory values of related
+    software, so values "on the way to a tune" there prove nothing about this file."""
+
+    import gzip
+
+    root = store_root_of(package)
+    if root is None or not regions:
+        return False, []
+    windows = []
+    for start, end in regions:
+        pad = max(0, (ATTEST_BYTES - (end - start) + 1) // 2)
+        windows.append(data[max(0, start - pad):end + pad])
+    counts = [0] * len(windows)
+    projects: list[str] = []
+    seen_projects: set[str] = set()
+    for donor in rank_donors(package, data, "", None, ATTEST_FLOOR)[:ATTEST_CHECKED]:
+        sha, project = donor["original_sha256"], donor.get("project") or donor["original_sha256"][:12]
+        if sha in skip or project in seen_projects:
+            continue
+        try:
+            other = gzip.decompress((Path(root) / "originals" / f"{sha}.bin.gz").read_bytes())
+        except OSError:
+            continue
+        if other == data:
+            continue
+        hit = False
+        for i, window in enumerate(windows):
+            if counts[i] < ATTEST_ORIGINALS and window in other:
+                counts[i] += 1
+                hit = True
+        if hit:
+            seen_projects.add(project)
+            projects.append(project)
+        if all(c >= ATTEST_ORIGINALS for c in counts):
+            return True, projects
+    return False, projects
+
+
 SECOND_OPINIONS = 4       # other donors a transferred tune is compared with
 OPINION_WINDOW = 0.05     # ... when at most this much less similar
 OPINION_MINIMUM = 0.90    # below this agreement on up/down the tunes contradict each other
@@ -1171,6 +1448,7 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
         if pair is None or not pair["edits"]:
             continue
         work += len(pair["edits"])
+        attested = None  # (places, projects): factory values of related software, proven by other originals
         fraction, _large = tuned_presence(data, pair["edits"])
         decides = rank == 0 or best is None
         if decides and fraction >= 0.5:
@@ -1202,6 +1480,12 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
                               f"{pair.get('tuned_version_name') or profile} zitten er al in. Open het originele bestand."}
         present_large = [m for m in present if m["length"] >= 8]
         edit_bytes = sum(len(e[1]) // 2 for e in pair["edits"])
+        if present_large and (donor["similarity"] < SAME_SOFTWARE_SIMILARITY or donor.get("cross_size")):
+            places = [(m["start"], m["start"] + m["length"]) for m in present_large]
+            proven, by = stock_attested(package, data, places, {donor["original_sha256"]})
+            if proven:  # the other software's tuned values are this file's factory values: left as they are
+                attested = (len(places), by)
+                present_large = []
         if present_large:
             finding = {"status": "failed", "code": "partially_tuned",
                        "reason": f"{len(present_large)} kaart(en) in dit bestand zijn al aangepast zoals bij "
@@ -1237,6 +1521,12 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             # (0, 0) unless one map or row on its own meets its thresholds
             cells, toward = one_map_moved(data, pair["edits"], placed)
         looked_clean = looked_clean and not cells
+        if cells and donor["similarity"] < NEARLY_IDENTICAL or cells and _other_software(donor):
+            proven, by = stock_attested(package, data, toward_regions(data, pair["edits"], placed),
+                                        {donor["original_sha256"]})
+            if proven:  # factory values of related software, not a tune: no reason to refuse
+                attested = (toward + (attested or (0, []))[0], by)
+                cells = toward = 0
         if cells and _other_software(donor):
             # Measured against another read form or other software: stronger
             # stock values there prove nothing about this file (seen on a
@@ -1267,7 +1557,8 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
         missing_bytes = sum(m["length"] for m in missing)
         coverage = 1 - missing_bytes / total_bytes if total_bytes else 0.0
         candidate = {"donor": donor, "pair": pair, "output": bytes(output), "placed": placed,
-                     "missing": missing, "coverage": coverage, "integrity_fields": fields}
+                     "missing": missing, "coverage": coverage, "integrity_fields": fields,
+                     "attested": attested}
         if best is None or (coverage, donor["similarity"]) > (best["coverage"], best["donor"]["similarity"]):
             best = candidate
         if coverage >= 1.0:

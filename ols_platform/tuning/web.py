@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from .choices import label_of, match_info, short_reason, try_choice
+from .choices import SAME_AS, label_of, match_info, same_as, short_reason, try_choice
 from .ols_versions import profile_label
 
 PORT = 8765
@@ -175,6 +175,15 @@ class TuneService:
             return {"ok": False, "profile": profile, "label": label, "reason": short_reason(session["edited"]),
                     "text": session["edited"], "edited": True}
         result, why = try_choice(lambda p: self._prepare(session, p, 0)[0], profile)
+        twin = SAME_AS.get(profile)
+        if result is not None and twin in session["candidates"]:
+            if twin not in session["checked"]:
+                made, _why = try_choice(lambda p: self._prepare(session, p, 0)[0], twin)
+                if made is not None:
+                    session["checked"][twin] = made
+            why = same_as(profile, result, session["checked"])
+            if why:
+                result = None
         if result is None:
             if why.startswith("EDITED:"):
                 session["edited"] = why.removeprefix("EDITED:")
@@ -198,11 +207,29 @@ class TuneService:
             raise LookupError("De bibliotheek is op de server-pc nog niet geladen.")
         pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
         factor = pop_factor(level) if pops else 1.0
+        from . import result_cache
+        from .generate import GenerationRejected
+
         data = session["path"].read_bytes()
+        contracts, options = self.store.contracts(), self.options(session["name"])
+        name = None
+        if avoid is None and factor == 1:  # the plain choice of a file: the same answer when opened again
+            name = result_cache.key(data, profile, package["package_id"], contracts, options)
+            hit = result_cache.load(self.store.root, name, data)
+            if isinstance(hit, GenerationRejected):
+                raise hit
+            if hit is not None:
+                return hit, pops, factor, data
         with self.lock:
-            result = generate(data, profile, package, self.store.contracts(), avoid=avoid,
-                              strength=None if factor == 1 else factor, test=not avoid,
-                              **self.options(session["name"]))
+            try:
+                result = generate(data, profile, package, contracts, avoid=avoid,
+                                  strength=None if factor == 1 else factor, test=not avoid, **options)
+            except GenerationRejected as exc:
+                if name is not None:
+                    result_cache.save(self.store.root, name, data, exc)
+                raise
+        if name is not None:
+            result_cache.save(self.store.root, name, data, result)
         return result, pops, factor, data
 
     def _answer(self, session: dict[str, Any], result, pops: bool, factor: float, data: bytes,

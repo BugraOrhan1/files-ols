@@ -116,7 +116,18 @@ class ReadyMadeTests(unittest.TestCase):
             with overview.open(encoding="utf-8") as handle:
                 rows = list(csv.DictReader(handle, delimiter=";"))
             self.assertEqual((rows[0]["bestand"], rows[0]["match"]), ("f.bin", ""))
-            self.assertEqual(R.done_keys(overview), {("E", "S1", "stage1+vmax")})
+            self.assertEqual(R.done_keys(overview, "v2"), {("E", "S1", "stage1+vmax")})
+            # a refusal a newer program may solve is tried once more per program version; the newest row counts
+            with overview.open("a", encoding="utf-8", newline="") as handle:
+                writer = csv.writer(handle, delimiter=";")
+                writer.writerow(["t", "E", "S3", "burble", "kan niet", "", "", "", "Burble kan alleen met een damos.",
+                                 "c", "v1"])
+                writer.writerow(["t", "E", "S4", "burble", "kan niet", "", "", "", "Diesel.", "d", "v1"])
+                writer.writerow(["t", "E", "S2", "stage1+vmax", "TEST", "", "95%", "", "", "b", "v2"])
+            self.assertEqual(R.done_keys(overview, "v2"), {("E", "S1", "stage1+vmax"), ("E", "S4", "burble"),
+                                                            ("E", "S2", "stage1+vmax")})
+            self.assertIn(("E", "S3", "burble"), R.done_keys(overview, "v1"))  # same program: not again
+            self.assertEqual(R.coverage(overview)["stage1+vmax"]["TEST"], 1)
 
     def test_waits_while_someone_uses_the_server(self):
         builder = R.ReadyMade(Store(Path(".")), lambda: None, lambda n: {}, threading.Lock(),

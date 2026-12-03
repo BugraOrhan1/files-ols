@@ -681,6 +681,11 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         f"{len(outcome['placed'])} van {len(pair['edits'])} wijzigingen geplaatst ("
         + ", ".join(f"{n} {how}" for how, n in sorted(how_counts.items())) + ").",
     ]
+    if outcome.get("attested"):
+        count, projects = outcome["attested"]
+        notes.append(f"{count} waarde(n) van uw bestand liggen al richting deze tune, maar staan byte voor byte zo in "
+                     f"{len(projects)} andere originelen ({', '.join(projects[:3])}): fabriekswaarden van verwante "
+                     "software, geen tuning. Die plekken zijn omgerekend of al op het niveau van het voorbeeld.")
     if outcome.get("integrity_fields"):
         notes.append(f"{len(outcome['integrity_fields'])} checksum-/handtekeningveld(en) van het voorbeeld niet "
                      "overgenomen: die horen bij één bestand en moeten door het flashprogramma worden berekend.")
@@ -810,7 +815,13 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
         if strength is not None and round(strength, 3) != 1:
             raise GenerationRejected("strength_not_available", "Burble heeft een vaste sterkte (-15°); kies Pop & "
                                      "Bang voor zachter of harder.")
-        profile_name = profile_name.replace("burble", "pop_bang", 1)
+        from .pops_damos import damos_of
+
+        own_damos = damos_of(data, package)
+        # With this software's damos: the pops, no later than -15° (pops_damos.burble). Without one: a
+        # real burble version of a tuner ('burble', 'pops -15°'), of this software or transferred.
+        burble_by_name = own_damos is None and "@" not in profile_name
+        profile_name = profile_name.replace("burble", "pop_bang#burble" if burble_by_name else "pop_bang", 1)
     if strength is not None and round(strength, 3) == 1:
         strength = None
     if strength is not None:
@@ -835,10 +846,18 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
                     "in de bibliotheek is al voor een eerdere versie gebruikt, geeft dezelfde tune of verandert "
                     "veel meer dan de eerdere versie (mogelijk met een stage-tune erin). "
                     "Meer projecten van deze software in de bibliotheek geven meer versies.", exc.details) from exc
-            if not test or avoid or exc.code in FINAL_CODES or exc.code.startswith("input_") \
-                    or not test_allowed(profile_name):
-                raise
-            result = make_test(data, profile_name, package, contracts, exc, options)
+            try:
+                if not test or avoid or exc.code in FINAL_CODES or exc.code.startswith("input_") \
+                        or not test_allowed(profile_name):
+                    raise
+                result = make_test(data, profile_name, package, contracts, exc, options)
+            except GenerationRejected as final:
+                if wanted != "burble" or final.code in FINAL_CODES or final.code.startswith("input_"):
+                    raise
+                raise GenerationRejected(
+                    "burble_no_damos", "Burble kan niet: er is geen damos van deze software (voor de ontsteking "
+                    "in graden) en geen echte burble-versie (-15°) van deze of gelijkende software in de "
+                    f"bibliotheek. {final.message}", final.details) from final
         tune = f"tune:{hashlib.sha256(result.output).hexdigest()}"
         changed = _changed_bytes(data, result.output)
         if not avoid or (tune not in avoid and (limit is None or changed <= limit)):
@@ -856,10 +875,15 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     if wanted in ("pop_bang", "burble"):
         from .pops_damos import burble, clean_pops, damos_of
 
-        found = damos_of(data, package)
+        found = own_damos if wanted == "burble" else damos_of(data, package)
         result = clean_pops(data, result, package, found)  # pops only: no limiters, Vmax or diagnostics
-        if wanted == "burble":
+        if wanted == "burble" and found is not None:
             result = burble(data, result, package, found=found)
+        elif wanted == "burble":
+            result.profile = "burble"
+            result.identity = dict(result.identity, burble="version")
+            result.notes.append("Burble van een echte burble-versie van een tuner (naam met 'burble' of -15°); "
+                                "zonder damos is de ontsteking niet in graden nagemeten.")
         changed = _changed_bytes(data, result.output)
     result.identity = dict(result.identity, source=source_of(result),
                            tune_sha256=hashlib.sha256(result.output).hexdigest(), changed_bytes=changed)

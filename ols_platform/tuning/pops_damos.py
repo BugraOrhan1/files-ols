@@ -40,11 +40,20 @@ def damos_of(data: bytes, package) -> tuple[dict[str, Any], int, str] | None:
     items = _loaded(Path(root) / D.INDEX_FILE, _index_items)
     if not items:
         return None
-    found = D.find(data, items)
+    # every pops choice of a file asks again (pops, burble, each strength): searched once per file
+    key = (str(root), id(items), hashlib.sha256(data).digest())
+    if key not in _FOUND:
+        if len(_FOUND) >= 16:
+            _FOUND.clear()
+        _FOUND[key] = D.find(data, items)
+    found = _FOUND[key]
     if found is None:
         return None
     target, shift = found
     return M.details(target["path"], root), shift, D.label(target)
+
+
+_FOUND: dict[tuple, Any] = {}
 
 
 def is_ignition(name: str, item: dict[str, Any], d: dict[str, Any]) -> bool:

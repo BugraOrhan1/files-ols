@@ -184,17 +184,21 @@ def classify_profile(name: str) -> str:
 # choice: 143 of 10,849 pop & bang examples (without cat/EGR/DPF off) say so.
 _POP_HARD = re.compile(r"\b(hard(?!\s*-?\s*cut)|harder|loud|louder|aggressive|agressive|extreme|brutal|heavy|violent)\b")
 _POP_SOFT = re.compile(r"\b(soft|mild|light|gentle|subtle|daily|street|normal|quiet)\b")
-STRENGTH_LABELS = {"hard": "hard"}
+STRENGTH_LABELS = {"hard": "hard", "burble": "burble"}
+# Burble (pops with the ignition no later than -15°) as tuners name it: 'burble', or pops of 15 degrees.
+_POP_BURBLE = re.compile(r"burble|(?<![\d.])-?\s?15\s?(?:deg|degree|degrees|grad|graden|°)")
 _POP_WORD = re.compile(r"pop|bang|burble|crackle|\bp ?& ?b\b|\bpnb\b")
 _POP_NEAR = 22
 
 
 def pop_strength(name: str) -> str | None:
-    """'hard', 'zacht' or None (not said, or both said) from a version name."""
+    """'burble', 'hard', 'zacht' or None (not said, or both said) from a version name."""
 
     text = (name or "").replace("_", " ").lower()
     # only words near the pops themselves: in 'stage 2 hard + pops' hard is the stage
     near = " ".join(text[max(0, m.start() - _POP_NEAR):m.end() + _POP_NEAR] for m in _POP_WORD.finditer(text))
+    if _POP_BURBLE.search(near):
+        return "burble"
     hard, soft = bool(_POP_HARD.search(near)), bool(_POP_SOFT.search(near))
     return "hard" if hard and not soft else "zacht" if soft and not hard else None
 

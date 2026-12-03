@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from .choices import EDITED, match_info
+from .choices import EDITED, SAME_AS, match_info
 
 FOLDER = "kant-en-klaar"
 OVERVIEW = "overzicht.csv"
@@ -67,14 +67,38 @@ def jobs(root: Path) -> list[dict[str, Any]]:
             for v, f, s, n in rows]
 
 
-def done_keys(overview: Path) -> set[tuple[str, str]]:
-    """What was tried; a refusal 'only a TEST' of an earlier version is tried again (now measured as TEST)."""
+# Refusals a newer program may solve (3 Dec 2026: Burble from real burble versions, factory values of related
+# software proven by other originals, maps found that moved within their block). Tried again once per
+# program version; any other outcome stays.
+RETRY = (OLD_TEST_REASON, "Burble kan alleen met een damos", "Burble kan niet", "Overzetten: Geen voorbeeld van deze",
+         "Overzetten: Geen betrouwbaar voorbeeld", "konden niet veilig worden geplaatst",
+         "Geen voorbeeld van deze software", "Geen betrouwbaar voorbeeld")
+
+
+def _last_rows(overview: Path) -> dict[tuple[str, str, str], dict[str, str]]:
+    """The newest row of every (ecu, software, tuning): a retried tuning is appended, not rewritten."""
+
+    out: dict[tuple[str, str, str], dict[str, str]] = {}
+    with overview.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle, delimiter=";"):
+            out[(row["ecu"], row["software"], row["tuning"])] = row
+    return out
+
+
+def retry(row: dict[str, str], stamp: str) -> bool:
+    return (row.get("uitkomst") == "kan niet" and row.get("code") != stamp
+            and any(part in (row.get("reden") or "") for part in RETRY))
+
+
+def done_keys(overview: Path, stamp: str | None = None) -> set[tuple[str, str, str]]:
+    """What was tried; refusals a newer program may solve are tried again once (see ``RETRY``)."""
+
+    from .result_cache import code_stamp
 
     if not overview.exists():
         return set()
-    with overview.open(encoding="utf-8", newline="") as handle:
-        return {(row["ecu"], row["software"], row["tuning"]) for row in csv.DictReader(handle, delimiter=";")
-                if row.get("reden") != OLD_TEST_REASON}
+    stamp = code_stamp() if stamp is None else stamp
+    return {key for key, row in _last_rows(overview).items() if not retry(row, stamp)}
 
 
 def upgrade(overview: Path, fields: tuple[str, ...]) -> None:
@@ -105,16 +129,15 @@ def coverage(overview: Path, reasons: int = 5) -> dict[str, Any]:
     if not overview.exists():
         return {}
     try:
-        with overview.open(encoding="utf-8", newline="") as handle:
-            for row in csv.DictReader(handle, delimiter=";"):
-                if row.get("reden") == OLD_TEST_REASON:
-                    continue
-                item = out[row["tuning"]]
-                result = row.get("uitkomst", "")
-                if result in item:
-                    item[result] += 1
-                if result == "kan niet":
-                    item["redenen"][(row.get("reden") or "").split(". ")[0][:90]] += 1
+        for row in _last_rows(overview).values():
+            if row.get("reden") == OLD_TEST_REASON:
+                continue
+            item = out[row["tuning"]]
+            result = row.get("uitkomst", "")
+            if result in item:
+                item[result] += 1
+            if result == "kan niet":
+                item["redenen"][(row.get("reden") or "").split(". ")[0][:90]] += 1
     except (OSError, csv.Error, KeyError):
         return {}
     return {tuning: dict(item, redenen=item["redenen"].most_common(reasons)) for tuning, item in out.items()}
@@ -123,7 +146,8 @@ def coverage(overview: Path, reasons: int = 5) -> dict[str, Any]:
 class ReadyMade:
     """The background builder; ``state()`` is what the page/app shows."""
 
-    FIELDS = ("tijd", "ecu", "software", "tuning", "uitkomst", "bewijs", "match", "bestand", "reden", "origineel")
+    FIELDS = ("tijd", "ecu", "software", "tuning", "uitkomst", "bewijs", "match", "bestand", "reden", "origineel",
+              "code")
 
     def __init__(self, store, package: Callable[[], Any], options: Callable[[str], dict], lock: threading.Lock,
                  last_use: Callable[[], float], log=None, profiles: tuple[str, ...] = FIRST + REST) -> None:
@@ -169,7 +193,10 @@ class ReadyMade:
         return False
 
     def _row(self, writer, handle, **row) -> None:
+        from .result_cache import code_stamp
+
         row.setdefault("tijd", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+        row.setdefault("code", code_stamp())
         writer.writerow({k: row.get(k, "") for k in self.FIELDS})
         handle.flush()
 
@@ -248,6 +275,11 @@ class ReadyMade:
                 if result.evidence_level not in PROVEN:  # measured, not put in the ready-made folder
                     self.counts["TEST"] += 1
                     return dict(row, uitkomst="TEST", bewijs=result.evidence_level, reden=proof[:200])
+                twin = SAME_AS.get(profile)
+                if twin and (folder / f"{safe(profile_label(twin), 40)}_{result.output_sha256[:8]}.bin").exists():
+                    self.counts["kan niet"] += 1
+                    return dict(row, uitkomst="kan niet", bewijs=result.evidence_level,
+                                reden=f"zelfde bestand als {profile_label(twin)} (dat voorbeeld is al -15°)")
                 original_path = folder / f"origineel_{sha[:8]}.bin"
                 if not original_path.exists():
                     folder.mkdir(parents=True, exist_ok=True)
