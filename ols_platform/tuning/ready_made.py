@@ -56,8 +56,8 @@ def jobs(root: Path) -> list[dict[str, Any]]:
     try:
         rows = db.execute(
             "SELECT variant_key, family_key, original_sha256, COUNT(*) AS n FROM pairs "
-            "WHERE variant_key IS NOT NULL AND profile NOT IN ('original') "
-            "GROUP BY variant_key ORDER BY n DESC").fetchall()
+            "WHERE variant_key IS NOT NULL AND variant_key != 'ecu_only' AND profile NOT IN ('original') "
+            "GROUP BY family_key, variant_key ORDER BY n DESC").fetchall()
     finally:
         db.close()
     return [{"variant": v, "family": f or "onbekend", "sha": s, "pairs": n} for v, f, s, n in rows]
@@ -67,7 +67,7 @@ def done_keys(overview: Path) -> set[tuple[str, str]]:
     if not overview.exists():
         return set()
     with overview.open(encoding="utf-8", newline="") as handle:
-        return {(row["software"], row["tuning"]) for row in csv.DictReader(handle, delimiter=";")}
+        return {(row["ecu"], row["software"], row["tuning"]) for row in csv.DictReader(handle, delimiter=";")}
 
 
 class ReadyMade:
@@ -151,7 +151,7 @@ class ReadyMade:
                 for job in work:
                     if self.stop_event.is_set():
                         return
-                    todo = [p for p in profiles if (job["variant"], p) not in done
+                    todo = [p for p in profiles if (job["family"], job["variant"], p) not in done
                             and not (is_diesel(job["family"]) and p in ("pop_bang", "burble"))]
                     if not todo:
                         continue
@@ -165,7 +165,7 @@ class ReadyMade:
                         for p in todo:
                             self._row(writer, handle, ecu=job["family"], software=job["variant"], tuning=p,
                                       uitkomst="overgeslagen", reden="origineel niet gevonden", origineel=job["sha"])
-                            done.add((job["variant"], p))
+                            done.add((job["family"], job["variant"], p))
                         self.counts["overgeslagen"] += 1
                         continue
                     where = self.folder / safe(job["family"].rpartition("|")[0] or job["family"], 40) / \
@@ -209,7 +209,7 @@ class ReadyMade:
                                 row.update(uitkomst="kan niet", reden=f"fout: {exc}"[:200])
                                 self.counts["kan niet"] += 1
                         self._row(writer, handle, **row)
-                        done.add((job["variant"], profile))
+                        done.add((job["family"], job["variant"], profile))
         self._say("klaar met alle softwareversies")
 
     def _make(self, data: bytes, profile: str, package, generate):
