@@ -69,13 +69,18 @@ MAX_STEP = 0x4000          # a larger change is a sign flip or wrap: never scale
 
 def _runs(original: bytes, tuned: bytes) -> list[tuple[int, int]]:
     runs: list[list[int]] = []
-    for i, (a, b) in enumerate(zip(original, tuned)):
-        if a == b:
+    size = min(len(original), len(tuned))
+    for block in range(0, size, 4096):  # equal blocks hold no change: skipped whole
+        end = min(block + 4096, size)
+        if original[block:end] == tuned[block:end]:
             continue
-        if runs and i - runs[-1][1] < RUN_GAP:
-            runs[-1][1] = i + 1
-        else:
-            runs.append([i, i + 1])
+        for i in range(block, end):
+            if original[i] == tuned[i]:
+                continue
+            if runs and i - runs[-1][1] < RUN_GAP:
+                runs[-1][1] = i + 1
+            else:
+                runs.append([i, i + 1])
     return [(s, e) for s, e in runs]
 
 

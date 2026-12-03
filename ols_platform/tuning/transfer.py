@@ -283,6 +283,7 @@ def prepare(package) -> None:
     _index(package)
     _anchor_index(package)
     _read_forms(package)
+    strength_originals(package, "pop_bang", "hard")  # pops strengths and burble versions
 
 
 def rank_donors(package, data: bytes, hint: str = "", profile: str | None = None,
@@ -437,6 +438,13 @@ def _identity_confirmed_variants(package, data: bytes) -> dict[str, str]:
                   8W0907559G both with software 031471)
     """
 
+    from .identity import library_key, remembered
+
+    return dict(remembered(data, ("confirmed_variants", *library_key(package)),
+                           lambda: _identity_confirmed_now(package, data)))
+
+
+def _identity_confirmed_now(package, data: bytes) -> dict[str, str]:
     from .identity import _useful, token_in
 
     out: dict[str, str] = {}
@@ -1022,11 +1030,10 @@ def strength_originals(package, profile: str, strength: str) -> set[str]:
             package._strength_cache = cache
         except AttributeError:
             pass
-    key = (profile, strength)
-    if key not in cache:
+    if (profile, None) not in cache:  # every strength of this profile in one pass
         import sqlite3
 
-        found: set[str] = set()
+        by_strength: dict[str | None, set[str]] = {}
         root = Path(package.path).parent.parent if getattr(package, "path", None) else None
         db = root / "library.sqlite3" if root else None
         if db is not None and db.exists():
@@ -1034,12 +1041,13 @@ def strength_originals(package, profile: str, strength: str) -> set[str]:
             try:
                 for sha, name in connection.execute(
                         "SELECT original_sha256, tuned_version_name FROM pairs WHERE profile = ?", (profile,)):
-                    if pop_strength(name or "") == strength:
-                        found.add(sha)
+                    by_strength.setdefault(pop_strength(name or ""), set()).add(sha)
             finally:
                 connection.close()
-        cache[key] = found
-    return cache[key]
+        for found_strength, shas in by_strength.items():
+            cache[(profile, found_strength)] = shas
+        cache[(profile, None)] = by_strength.get(None, set())
+    return cache.get((profile, strength), set())
 
 
 def _prefer_closest_values(data: bytes, profile: str, package, donors: list[dict[str, Any]],
@@ -1277,12 +1285,28 @@ OPINION_WINDOW = 0.05     # ... when at most this much less similar
 OPINION_MINIMUM = 0.90    # below this agreement on up/down the tunes contradict each other
 
 
+CELL_BLOCK = 4096  # even: equal blocks of a tune are skipped whole
+
+
+def _changed_cells(original: bytes, tuned: bytes) -> set[int]:
+    """Even offsets ``i`` where ``tuned[i:i + 2]`` differs from the original
+    (the cells of the whole file; a tune changes a few kilobytes of megabytes)."""
+
+    out: set[int] = set()
+    last = len(original) - 1
+    for block in range(0, max(last, 0), CELL_BLOCK):
+        end = min(block + CELL_BLOCK, last)
+        if tuned[block:end + 1] == original[block:end + 1]:
+            continue
+        out.update(i for i in range(block, end, 2) if tuned[i:i + 2] != original[i:i + 2])
+    return out
+
+
 def _direction_agreement(original: bytes, one: bytes, other: bytes) -> float | None:
     """Share of the cells both change that move the same way (byte order that
     agrees more often); None when they change nothing in common."""
 
-    cells = [i for i in range(0, len(original) - 1, 2)
-             if one[i:i + 2] != original[i:i + 2] and other[i:i + 2] != original[i:i + 2]]
+    cells = sorted(_changed_cells(original, one) & _changed_cells(original, other))
     if not cells:
         return None
     best = 0
@@ -1298,8 +1322,7 @@ def _direction_agreement(original: bytes, one: bytes, other: bytes) -> float | N
 def _overlap(original: bytes, one: bytes, other: bytes) -> float:
     """Shared share of the cells two tunes change."""
 
-    a = {i for i in range(0, len(original) - 1, 2) if one[i:i + 2] != original[i:i + 2]}
-    b = {i for i in range(0, len(original) - 1, 2) if other[i:i + 2] != original[i:i + 2]}
+    a, b = _changed_cells(original, one), _changed_cells(original, other)
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
@@ -1318,9 +1341,8 @@ def untouched_by_chosen(original: bytes, outputs: list[bytes], chosen: int) -> l
     others = [o for i, o in enumerate(outputs) if i != chosen]
     if len(others) < MISSING_OTHERS:
         return []
-    mine = outputs[chosen]
-    cells = [i for i in range(0, len(original) - 1, 2)
-             if mine[i:i + 2] == original[i:i + 2] and all(o[i:i + 2] != original[i:i + 2] for o in others)]
+    common = set.intersection(*(_changed_cells(original, o) for o in others))
+    cells = sorted(common - _changed_cells(original, outputs[chosen]))
     if len(cells) < MISSING_CELLS:
         return []
     regions: list[list[int]] = []

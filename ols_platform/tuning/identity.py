@@ -99,9 +99,93 @@ _VAG_PART = re.compile(r"\d[A-Z0-9]{2}9\d{5}[A-Z]{0,3}")
 _ALNUM = frozenset(b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
 
-_TEXT_RUNS = re.compile(rb"[\x20-\x7e]{4,}")
+_TEXT_RUNS = re.compile(rb"[ -~]{4,}")
 _TEXT_MIN_IMAGE = 64 * 1024
-_text_cache: tuple[bytes, bytes] | None = None
+_DIGIT_RUNS = re.compile(rb"[0-9]+")
+_ALNUM_RUNS = re.compile(rb"[0-9A-Za-z]+")
+_IMAGES_KEPT = 4
+
+
+class _Image:
+    """What is looked up in one file: its text, whole numbers and words, and every answer so far.
+
+    Opening a file checks tens of thousands of library tokens, once for every
+    candidate tuning; the answers stay the same for the same bytes."""
+
+    def __init__(self, image: bytes):
+        self.image = image
+        self.answers: dict[str, bool] = {}
+        self.kept: dict[tuple, tuple[bool, object]] = {}
+        self._text: bytes | None = None
+        self._digits: frozenset[bytes] | None = None
+        self._words: frozenset[bytes] | None = None
+
+    @property
+    def text(self) -> bytes:
+        if self._text is None:
+            self._text = b"\0".join(_TEXT_RUNS.findall(self.image))
+        return self._text
+
+    @property
+    def digits(self) -> frozenset[bytes]:
+        if self._digits is None:
+            self._digits = frozenset(_DIGIT_RUNS.findall(self.text))
+        return self._digits
+
+    @property
+    def words(self) -> frozenset[bytes]:
+        if self._words is None:
+            self._words = frozenset(_ALNUM_RUNS.findall(self.text))
+        return self._words
+
+
+_images: list[_Image] = []
+
+
+def _image_of(image: bytes) -> _Image:
+    for entry in _images:
+        if entry.image is image:
+            return entry
+    image = bytes(image) if not isinstance(image, bytes) else image
+    for entry in _images:
+        if len(entry.image) == len(image) and entry.image == image:
+            entry.image = image
+            return entry
+    entry = _Image(image)
+    _images.insert(0, entry)
+    del _images[_IMAGES_KEPT:]
+    return entry
+
+
+def library_key(package) -> tuple:
+    """Names one loaded library version (for :func:`remembered`)."""
+
+    name = getattr(package, "package_id", None)
+    if name is None and isinstance(package, dict):
+        name = package.get("package_id")
+    return name, id(package)
+
+
+def remembered(image: bytes, key: tuple, make):
+    """``make()`` once per file and ``key`` (which names the library version):
+    the same answer, or the same refusal, for every later question about it."""
+
+    kept = _image_of(image).kept
+    if key not in kept:
+        try:
+            kept[key] = (True, make())
+        except Exception as exc:  # a refusal is an answer too
+            kept[key] = (False, exc)
+    ok, value = kept[key]
+    if not ok:
+        raise value.with_traceback(None)
+    return value
+
+
+def _in_text(raw: bytes, image: bytes) -> bool:
+    """True when ``raw`` can only occur in the image's printable text."""
+
+    return len(image) >= _TEXT_MIN_IMAGE and len(raw) >= 4 and all(32 <= b < 127 for b in raw)
 
 
 def _searchable(image: bytes, raw: bytes) -> bytes:
@@ -111,14 +195,9 @@ def _searchable(image: bytes, raw: bytes) -> bytes:
     are the same as in the image itself; thousands of numbers are looked up in
     every file, and the text is a small part of it."""
 
-    global _text_cache
-    if len(image) < _TEXT_MIN_IMAGE or len(raw) < 4 or not all(32 <= b < 127 for b in raw):
+    if not _in_text(raw, image):
         return image
-    cached = _text_cache
-    if cached is None or cached[0] is not image:
-        image = bytes(image) if not isinstance(image, bytes) else image
-        cached = _text_cache = (image, b"\0".join(_TEXT_RUNS.findall(image)))
-    return cached[1]
+    return _image_of(image).text
 
 
 def token_in(token: str, image: bytes) -> bool:
@@ -128,10 +207,26 @@ def token_in(token: str, image: bytes) -> bool:
     '8V0906259R' (another revision index, other software). Plain substring
     search made such prefixes match and selected unrelated variants."""
 
+    entry = _image_of(image)
+    answer = entry.answers.get(token)
+    if answer is None:
+        answer = entry.answers[token] = _token_in(token, entry)
+    return answer
+
+
+def _token_in(token: str, entry: _Image) -> bool:
     raw = token.encode("latin-1", "ignore")
     if not raw:
         return False
-    image = _searchable(image, raw)
+    image = entry.image
+    in_text = _in_text(raw, image)
+    if in_text and raw.isdigit():
+        # a whole number in the text: not part of a longer number
+        return raw in entry.digits
+    vag = _VAG_PART.fullmatch(token.upper())
+    if in_text and vag and raw.isalnum():
+        return raw in entry.words
+    image = entry.text if in_text else image
     if token.isdigit():
         # Software numbers such as 031471 must not be part of a longer number.
         pos = image.find(raw)
@@ -142,7 +237,7 @@ def token_in(token: str, image: bytes) -> bool:
                 return True
             pos = image.find(raw, pos + 1)
         return False
-    if not _VAG_PART.fullmatch(token.upper()):
+    if not vag:
         return raw in image
     pos = image.find(raw)
     while pos >= 0:

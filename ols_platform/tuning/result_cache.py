@@ -40,18 +40,40 @@ def key(data: bytes, profile: str, package_id: str, contracts: dict | None, opti
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
+_BLOCK = 4096
+
+
 def _diff(data: bytes, output: bytes) -> list[list[Any]]:
+    """The runs of changed bytes, as [start, new bytes as hex]. Equal blocks
+    are skipped whole: a tune changes a few kilobytes of megabytes."""
+
     runs, start = [], None
-    for i, (a, b) in enumerate(zip(data, output)):
-        if a != b:
-            if start is None:
-                start = i
-        elif start is not None:
-            runs.append([start, output[start:i].hex()])
-            start = None
+    size = min(len(data), len(output))
+    for block in range(0, size, _BLOCK):
+        end = min(block + _BLOCK, size)
+        if data[block:end] == output[block:end]:
+            if start is not None:
+                runs.append([start, output[start:block].hex()])
+                start = None
+            continue
+        for i in range(block, end):
+            if data[i] != output[i]:
+                if start is None:
+                    start = i
+            elif start is not None:
+                runs.append([start, output[start:i].hex()])
+                start = None
     if start is not None:
-        runs.append([start, output[start:].hex()])
+        runs.append([start, output[start:size].hex()])
     return runs
+
+
+def _apply(data: bytes, runs: list[list[Any]]) -> bytes:
+    output = bytearray(data)
+    for start, hex_bytes in runs:
+        new = bytes.fromhex(hex_bytes)
+        output[start:start + len(new)] = new
+    return bytes(output)
 
 
 def load(root: Path, name: str, data: bytes):
@@ -67,14 +89,11 @@ def load(root: Path, name: str, data: bytes):
     if stored.get("kind") == "rejected":
         return GenerationRejected(stored["code"], stored["message"])
     fields = stored["result"]
-    output = bytearray(data)
-    for start, hex_bytes in stored["diff"]:
-        new = bytes.fromhex(hex_bytes)
-        output[start:start + len(new)] = new
+    output = _apply(data, stored["diff"])
     if hashlib.sha256(output).hexdigest() != fields["output_sha256"]:
         return None
     fields["allowed_ranges"] = [tuple(r) for r in fields["allowed_ranges"]]
-    return GenerationResult(output=bytes(output), **fields)
+    return GenerationResult(output=output, **fields)
 
 
 def save(root: Path, name: str, data: bytes, outcome) -> None:

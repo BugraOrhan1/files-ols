@@ -123,6 +123,10 @@ class ReadyMadeTests(unittest.TestCase):
                 writer.writerow(["t", "E", "S3", "burble", "kan niet", "", "", "", "Burble kan alleen met een damos.",
                                  "c", "v1"])
                 writer.writerow(["t", "E", "S4", "burble", "kan niet", "", "", "", "Diesel.", "d", "v1"])
+                # cut off at 200 characters by an older program: the transfer's own reason was lost
+                writer.writerow(["t", "E", "S5", "pop_bang", "kan niet", "", "", "",
+                                 "Profiel Pop & Bang is voor deze softwarevariant niet getraind (beschikbaar: Stage 1). "
+                                 "Overzetten: Beste voorbeeld: X (80% gelijk). 4 van", "e", "v1"])
                 writer.writerow(["t", "E", "S2", "stage1+vmax", "TEST", "", "95%", "", "", "b", "v2"])
             self.assertEqual(R.done_keys(overview, "v2"), {("E", "S1", "stage1+vmax"), ("E", "S4", "burble"),
                                                             ("E", "S2", "stage1+vmax")})

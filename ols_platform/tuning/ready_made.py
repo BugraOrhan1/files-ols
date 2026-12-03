@@ -72,7 +72,10 @@ def jobs(root: Path) -> list[dict[str, Any]]:
 # program version; any other outcome stays.
 RETRY = (OLD_TEST_REASON, "Burble kan alleen met een damos", "Burble kan niet", "Overzetten: Geen voorbeeld van deze",
          "Overzetten: Geen betrouwbaar voorbeeld", "konden niet veilig worden geplaatst",
-         "Geen voorbeeld van deze software", "Geen betrouwbaar voorbeeld")
+         "Geen voorbeeld van deze software", "Geen betrouwbaar voorbeeld",
+         # rows of before REASON_KEPT: the transfer's own reason was cut off behind this one
+         "voor deze softwarevariant niet getraind")
+REASON_KEPT = 600  # characters of a refusal kept in the overview (the reason to try again is often at the end)
 
 
 def _last_rows(overview: Path) -> dict[tuple[str, str, str], dict[str, str]]:
@@ -291,7 +294,7 @@ class ReadyMade:
                 return dict(row, uitkomst="gemaakt", bewijs=result.evidence_level, reden="",
                             bestand=str((folder / name).relative_to(self.folder)))
             except GenerationRejected as exc:
-                row.update(uitkomst="kan niet", reden=" ".join(exc.message.split())[:200])
+                row.update(uitkomst="kan niet", reden=" ".join(exc.message.split())[:REASON_KEPT])
                 if exc.code not in INPUT_TUNED:  # about the software, not this one file: the next will not help
                     break
             except Exception as exc:  # one file must not stop the rest

@@ -9,12 +9,15 @@ from __future__ import annotations
 
 from collections import Counter
 
+import copy
+import dataclasses
+import json
 import hashlib
 import struct
 from dataclasses import dataclass, field
 from typing import Any
 
-from .identity import _useful, classify_input, token_in
+from .identity import _useful, classify_input, library_key, remembered, token_in
 from .compose import groupings, join, offered, parts_of
 from .exact import known_versions
 from .ols_versions import pop_strength, profile_label, split_strength
@@ -63,8 +66,17 @@ def _unpack(data: bytes, endian: str) -> int:
 
 
 def _select_variant(package, data: bytes) -> tuple[dict, dict, dict]:
-    """Pick the software variant by size and identity tokens found in the bytes."""
+    """Pick the software variant by size and identity tokens found in the bytes.
 
+    Every candidate tuning asks this again for the same file: it is worked out
+    once per file and library version."""
+
+    family, variant, result = remembered(
+        data, ("select_variant", *library_key(package)), lambda: _select_variant_now(package, data))
+    return family, variant, copy.deepcopy(result)
+
+
+def _select_variant_now(package, data: bytes) -> tuple[dict, dict, dict]:
     cache: dict[str, bool] = {}
 
     def has(token: str) -> bool:
@@ -774,7 +786,13 @@ FINAL_CODES = ("already_tuned", "partially_tuned", "possibly_tuned", "other_modi
 
 
 def _changed_bytes(data: bytes, output: bytes) -> int:
-    return sum(1 for a, b in zip(data, output) if a != b) + abs(len(data) - len(output))
+    size = min(len(data), len(output))
+    changed = 0
+    for block in range(0, size, 4096):  # equal blocks skipped whole
+        end = min(block + 4096, size)
+        if data[block:end] != output[block:end]:
+            changed += sum(1 for a, b in zip(data[block:end], output[block:end]) if a != b)
+    return changed + abs(len(data) - len(output))
 
 
 def source_of(result: GenerationResult) -> str:
@@ -991,7 +1009,34 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
         identity=dict(base.identity, parts=parts), evidence_level="COMBINED", integrity=integrity, notes=notes)
 
 
-def _generate_single(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
+def _generate_single(data: bytes, profile_name: str, package, contracts: dict | None = None, **options
+                     ) -> GenerationResult:
+    """:func:`_generate_single_now`, once per file, library version, checksum rules and options.
+
+    Opening a file checks every choice; a combination is then built from parts
+    that were each checked a moment ago. The answer is kept as its changes."""
+
+    from .result_cache import _apply, _diff
+
+    key = ("single", profile_name, *library_key(package),
+           json.dumps(sorted((contracts or {}).items()), default=str),
+           json.dumps(sorted((k, sorted(v) if isinstance(v, (set, frozenset)) else v) for k, v in options.items()),
+                      default=str))
+
+    def make():
+        result = _generate_single_now(data, profile_name, package, contracts, **options)
+        if len(result.output) != len(data):
+            return result, None
+        return dataclasses.replace(result, output=b""), _diff(data, result.output)
+
+    result, runs = remembered(data, key, make)
+    result = copy.deepcopy(result)
+    if runs is not None:
+        result.output = _apply(data, runs)
+    return result
+
+
+def _generate_single_now(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
                      hint: str = "", min_similarity: float | None = None,
                      min_coverage: float | None = None,
                      family_floor: dict[str, float] | None = None,

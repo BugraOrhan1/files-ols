@@ -52,8 +52,19 @@ def groupings(parts: list[str]) -> list[list[str]]:
     return sorted(ways, key=len)
 
 
+_BLOCK = 4096  # even: equal blocks are skipped whole (a tune changes kilobytes of megabytes)
+
+
 def changed_cells(original: bytes, output: bytes) -> dict[int, bytes]:
-    return {i: output[i:i + 2] for i in range(0, len(original), 2) if original[i:i + 2] != output[i:i + 2]}
+    cells: dict[int, bytes] = {}
+    for block in range(0, len(original), _BLOCK):
+        end = min(block + _BLOCK, len(original))
+        if original[block:end] == output[block:end]:
+            continue
+        for i in range(block, end, 2):
+            if original[i:i + 2] != output[i:i + 2]:
+                cells[i] = output[i:i + 2]
+    return cells
 
 
 def join(original: bytes, outputs: Iterable[bytes]) -> tuple[bytes, list[int]]:
