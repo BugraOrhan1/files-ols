@@ -870,7 +870,8 @@ class TunerApp:
                 profiles, versions = [], []
             found = candidates(profiles, versions, tests)
             # every tuning is made once; only what works is offered
-            checked = check_all(lambda p: generate(data, p, package, store.contracts(), test=True, **options), found)
+            checked = check_all(lambda p: generate(data, p, package, store.contracts(), test=True, on_top=True,
+                                                    **options), found)
             return family, variant, profiles, checked
 
         def done(result, error) -> None:
@@ -932,7 +933,7 @@ class TunerApp:
             return
 
         def work():
-            return generate(path.read_bytes(), profile, package, store.contracts(), strength=strength, test=True,
+            return generate(path.read_bytes(), profile, package, store.contracts(), strength=strength, test=True, on_top=True,
                             **options)
 
         def done(result, error) -> None:
@@ -964,7 +965,7 @@ class TunerApp:
         self.new_version_button.configure(state="disabled")
 
         def work():
-            return generate(path.read_bytes(), profile, package, store.contracts(), avoid=avoid, strength=strength,
+            return generate(path.read_bytes(), profile, package, store.contracts(), avoid=avoid, strength=strength, on_top=True,
                             **options)
 
         def done(result, error) -> None:

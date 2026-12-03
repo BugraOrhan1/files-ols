@@ -117,8 +117,6 @@ def check_all(make: Callable[[str], Any], found: list[tuple[str, str]],
                 result = None
         if result is None:
             no.append((label, why))
-            if why.startswith("EDITED:"):  # already tuned: nothing is offered on top of it
-                return {"ok": [], "no": no}
         else:
             ok.append((profile, label_of(label, result), result))
     return {"ok": ok, "no": no}

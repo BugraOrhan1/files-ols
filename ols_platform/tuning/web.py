@@ -171,9 +171,6 @@ class TuneService:
         label = session["candidates"].get(profile)
         if label is None:
             raise LookupError("Deze tuning hoort niet bij dit bestand.")
-        if session.get("edited"):
-            return {"ok": False, "profile": profile, "label": label, "reason": short_reason(session["edited"]),
-                    "text": session["edited"], "edited": True}
         result, why = try_choice(lambda p: self._prepare(session, p, 0)[0], profile)
         twin = SAME_AS.get(profile)
         if result is not None and twin in session["candidates"]:
@@ -185,17 +182,15 @@ class TuneService:
             if why:
                 result = None
         if result is None:
-            if why.startswith("EDITED:"):
-                session["edited"] = why.removeprefix("EDITED:")
-                session["checked"] = {}
-            edited = why.startswith("EDITED:")
+            edited = why.startswith("EDITED:")  # the file is tuned: the page says so when nothing can be added
             why = why.removeprefix("EDITED:")
             return {"ok": False, "profile": profile, "label": label, "reason": short_reason(why), "text": why,
                     "edited": edited}
         session["checked"][profile] = result
         percent, proof = match_info(result)
-        return {"ok": True, "profile": profile, "label": label_of(label, result), "evidence": result.evidence_level,
-                "match": percent, "proof": proof}
+        on_top = bool(result.identity.get("on_top_of"))
+        return {"ok": True, "profile": profile, "label": label_of(label, result) + (" (erbij)" if on_top else ""),
+                "evidence": result.evidence_level, "match": percent, "proof": proof, "on_top": on_top}
 
     def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
         from .generate import generate
@@ -214,7 +209,7 @@ class TuneService:
         contracts, options = self.store.contracts(), self.options(session["name"])
         name = None
         if avoid is None and factor == 1:  # the plain choice of a file: the same answer when opened again
-            name = result_cache.key(data, profile, package["package_id"], contracts, options)
+            name = result_cache.key(data, profile, package["package_id"], contracts, dict(options, on_top=True))
             hit = result_cache.load(self.store.root, name, data)
             if isinstance(hit, GenerationRejected):
                 raise hit
@@ -222,7 +217,7 @@ class TuneService:
                 return hit, pops, factor, data
         with self.lock:
             try:
-                result = generate(data, profile, package, contracts, avoid=avoid,
+                result = generate(data, profile, package, contracts, avoid=avoid, on_top=True,
                                   strength=None if factor == 1 else factor, test=not avoid, **options)
             except GenerationRejected as exc:
                 if name is not None:
@@ -623,20 +618,21 @@ $("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(tru
   const s=$("profile");s.innerHTML="";setBusy(false);s.disabled=true;
   await checkAll(j);}
  catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
-async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.length;let first=true;
+async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.length;let first=true,edited=null;
  show("info","Beschikbare tunings worden gezocht…","Alleen tunings die voor dit bestand echt gemaakt kunnen worden, komen in de lijst.");
  for(let i=0;i<n;i++){const c=j.candidates[i];if(run!==openRun)return;
   $("checking").textContent=`Bezig met zoeken: ${i+1} van ${n}…`;
   let a;try{a=await call("/api/check",{method:"POST",body:JSON.stringify({token,profile:c.profile})});}
   catch(e){a={ok:false};}
-  if(!a.ok&&a.edited){s.innerHTML="";s.disabled=true;$("make").disabled=true;$("newversion").disabled=true;
-   $("checking").textContent="";$("pops").hidden=true;show("warn","Dit bestand is al getuned",a.text);return;}
+  if(!a.ok&&a.edited&&!edited)edited=a.text;
   if(run!==openRun)return;
   if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label+(a.match!=null?` – match ${a.match}%`:"");o.title=a.proof||"";s.appendChild(o);
    if(first){first=false;s.value=a.profile;s.disabled=busy;await tune();}else if(!busy)s.disabled=false;}}
  $("checking").textContent=first?"":`${s.options.length} tuning(s) beschikbaar voor dit bestand.`;
  if(first){s.disabled=true;$("make").disabled=true;$("newversion").disabled=true;
-  show("warn","Geen tunings beschikbaar","Voor dit bestand heeft de bibliotheek geen tuning die zeker gemaakt kan worden.");}}
+  $("pops").hidden=true;
+  if(edited)show("warn","Dit bestand is al getuned",edited);
+  else show("warn","Geen tunings beschikbaar","Voor dit bestand heeft de bibliotheek geen tuning die zeker gemaakt kan worden.");}}
 $("profile").onchange=()=>{level=0;tune();};
 $("softer").onclick=()=>{level--;tune();};$("harder").onclick=()=>{level++;tune();};
 $("newversion").onclick=()=>tune("/api/newversion");

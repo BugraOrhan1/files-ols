@@ -36,13 +36,14 @@ class ChoicesTests(unittest.TestCase):
         self.assertIsNone(C.edited_note(checked["no"]))
         self.assertEqual(C.label_of("Pop & Bang (TEST)", Made("DONOR_TRANSFER")), "Pop & Bang")
 
-    def test_tuned_file_offers_nothing_and_says_what_was_done(self):
+    def test_tuned_file_says_what_was_done_and_offers_what_can_be_added(self):
         def make(profile):
+            if profile == "pop_bang":  # added to the tune in the file (on_top)
+                return Made()
             raise GenerationRejected("already_tuned", "Dit bestand is al getuned: Stage 1 van project X.")
 
         checked = C.check_all(make, [("stage1", "Stage 1"), ("pop_bang", "Pop & Bang")])
-        self.assertEqual(checked["ok"], [])
-        self.assertEqual(len(checked["no"]), 1)  # stops at the first: nothing is made on top of a tune
+        self.assertEqual([p for p, _l, _r in checked["ok"]], ["pop_bang"])
         self.assertIn("Stage 1 van project X", C.edited_note(checked["no"]))
 
     def test_a_bug_in_one_tuning_hides_only_that_one(self):

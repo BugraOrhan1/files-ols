@@ -796,6 +796,9 @@ def match_line(result: GenerationResult) -> str:
         return ("TEST, NIET BEWEZEN: de bibliotheek heeft deze tuning niet voor dit bestand; dit is een voorzichtige "
                 "proefversie. Eerst op de auto testen en loggen.")
     if result.evidence_level == "COMBINED":
+        if result.identity.get("on_top_of"):
+            return ("TOEGEVOEGD AAN UW GETUNEDE BESTAND, GEEN EXACTE MATCH: de tuning is op het fabrieksbestand gemaakt "
+                    "en bij de bestaande tune gezet; controleer het resultaat in WinOLS.")
         return "SAMENGESTELD, GEEN EXACTE MATCH: losse tunes samengevoegd; controleer het resultaat in WinOLS."
     return "GELEERD, GEEN EXACTE MATCH: tune uit geleerde regels voor deze software; controleer voor het flashen."
 
@@ -850,7 +853,24 @@ def source_of(result: GenerationResult) -> str:
     return f"variant:{result.variant_key}|{result.profile}"
 
 
-def generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
+def generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *, on_top: bool = False,
+             **options) -> GenerationResult:
+    """:func:`_generate_checked`; with ``on_top`` a file that is already tuned gets the tuning added to the
+    tune it holds where that is safe (see :mod:`.on_top`)."""
+
+    try:
+        return _generate_checked(data, profile_name, package, contracts, **options)
+    except GenerationRejected as exc:
+        if not on_top or exc.code not in FINAL_CODES:
+            raise
+        from .on_top import add_on_top
+
+        result = add_on_top(data, profile_name, package, contracts, exc, options)
+        result.notes.insert(0, match_line(result))
+        return _checksums_done(data, result)
+
+
+def _generate_checked(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
              hint: str = "", min_similarity: float | None = None,
              min_coverage: float | None = None, family_floor: dict[str, float] | None = None,
              avoid: set[str] | frozenset[str] | None = None, strength: float | None = None,
@@ -954,6 +974,10 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     result.identity = dict(result.identity, source=source_of(result),
                            tune_sha256=hashlib.sha256(result.output).hexdigest(), changed_bytes=changed)
     result.notes.insert(0, match_line(result))
+    return _checksums_done(data, result)
+
+
+def _checksums_done(data: bytes, result: GenerationResult) -> GenerationResult:
     from . import checksums
     from .checksums import correct, correction_note, note as checksum_note
 
