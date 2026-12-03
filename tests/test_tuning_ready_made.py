@@ -133,6 +133,61 @@ class ReadyMadeTests(unittest.TestCase):
             self.assertIn(("E", "S3", "burble"), R.done_keys(overview, "v1"))  # same program: not again
             self.assertEqual(R.coverage(overview)["stage1+vmax"]["TEST"], 1)
 
+    def test_a_tuning_whose_example_no_longer_counts_is_made_again_from_a_newer_library(self):
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library(root, [("SW_A", "MED17.5|16", "a" * 64, b"petrol-original!")])
+            folder = root / R.FOLDER
+            old = str(Path("MED17.5") / "SW_A" / "Stage_1___Vmax_0ld00000.bin")
+            (folder / old).parent.mkdir(parents=True)
+            (folder / old).write_bytes(b"old")
+
+            def report(example, package="p1"):
+                note = f"Overgezet van X (Y.ols): 98.0% gelijk aan uw bestand; versie '{example}'."
+                (folder / f"{old}.rapport.json").write_text(json.dumps(
+                    {"notes": ["OVERGEZET", note], "package": {"package_id": package}}), encoding="utf-8")
+
+            row = {"ecu": "MED17.5|16", "software": "SW_A", "tuning": "stage1+vmax", "uitkomst": "gemaakt",
+                   "bestand": old}
+            report("stage 1 + RPM Limiter MTM version")  # learned as Stage 1 + Vmax before 3 Dec 2026
+            self.assertFalse(R.stale(folder, row, "p1"))  # the same library would choose it again
+            self.assertTrue(R.stale(folder, row, "p2"))
+            self.assertFalse(R.stale(folder, dict(row, uitkomst="kan niet"), "p2"))
+            report("Stage 1 + Vmax OFF")
+            self.assertFalse(R.stale(folder, row, "p2"))
+            report("pops burble 15 graden")
+            self.assertFalse(R.stale(folder, dict(row, tuning="burble"), "p2"))  # Burble is made from the pops
+            report("Stage1 = Vmax Serie")
+            self.assertTrue(R.stale(folder, row, "p2"))
+            with (folder / R.OVERVIEW).open("w", encoding="utf-8", newline="") as handle:
+                writer = csv.DictWriter(handle, fieldnames=R.ReadyMade.FIELDS, delimiter=";")
+                writer.writeheader()
+                writer.writerow({k: row.get(k, "") for k in R.ReadyMade.FIELDS} | {"code": "v1"})
+
+            def generate(data, profile, package, contracts, test=False, **options):
+                return Made(data, profile, True)
+
+            def export(result, original, where, name, package):
+                (where / name).write_bytes(result.output)
+                return where / name, where / (name + ".rapport.json")
+
+            builder = R.ReadyMade(Store(root), lambda: {"package_id": "p2"}, lambda name: {}, threading.Lock(),
+                                  lambda: 0.0, profiles=("stage1+vmax",))
+            with mock.patch("ols_platform.tuning.generate.generate", generate), \
+                    mock.patch("ols_platform.tuning.export.export_result", export):
+                builder._loop()
+            with (folder / R.OVERVIEW).open(encoding="utf-8") as handle:
+                rows = list(csv.DictReader(handle, delimiter=";"))
+            self.assertEqual([(r["uitkomst"], r["bestand"] == old) for r in rows],
+                             [("gemaakt", True), ("gemaakt", False)])
+            self.assertTrue((folder / rows[-1]["bestand"]).exists())
+            # the old file and its report are kept aside, not deleted
+            self.assertFalse((folder / old).exists())
+            self.assertEqual((folder / R.REPLACED / old).read_bytes(), b"old")
+            self.assertTrue((folder / R.REPLACED / f"{old}.rapport.json").exists())
+
     def test_waits_while_someone_uses_the_server(self):
         builder = R.ReadyMade(Store(Path(".")), lambda: None, lambda n: {}, threading.Lock(),
                               lambda: __import__("time").time())

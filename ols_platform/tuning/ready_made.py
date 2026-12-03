@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import gzip
+import json
 import re
 import shutil
 import sqlite3
@@ -102,6 +103,49 @@ def done_keys(overview: Path, stamp: str | None = None) -> set[tuple[str, str, s
         return set()
     stamp = code_stamp() if stamp is None else stamp
     return {key for key, row in _last_rows(overview).items() if not retry(row, stamp)}
+
+
+# A made tuning whose example no longer counts as that tuning is made again from the newer library, and the old
+# file moves here (nothing is deleted). 3 Dec 2026: versions such as 'stage 1 + RPM Limiter', 'Stage1 = Vmax Serie'
+# and 'Stage1 + tq mon off (torque limiters max 30%)' had been learned as Stage 1 + Vmax (ols_versions).
+REPLACED = "_vervangen"
+# the example as the report names it (generate): "... de versie 'X' daarvan wordt gebruikt.",
+# "... de versie 'X' uit dat project wordt gebruikt." or "...; versie 'X'."
+_EXAMPLE = re.compile(r"versie '(.+)'(?: daarvan wordt gebruikt| uit dat project wordt gebruikt)?\.$")
+
+
+def example_of(report: dict[str, Any]) -> str | None:
+    for note in report.get("notes") or ():
+        found = _EXAMPLE.search(note)
+        if found:
+            return found.group(1)
+    return None
+
+
+def package_id_of(package) -> str | None:
+    try:
+        return package["package_id"]
+    except (TypeError, KeyError, IndexError):
+        return None
+
+
+def stale(folder: Path, row: dict[str, str], package_id: str | None) -> bool:
+    """A made tuning whose example the current version-name rules do not count as that tuning, made with an
+    older library (the same library would choose the same example again)."""
+
+    from .ols_versions import classify_profile, split_strength
+
+    if package_id is None or row.get("uitkomst") != "gemaakt" or not row.get("bestand"):
+        return False
+    try:
+        report = json.loads((folder / f"{row['bestand']}.rapport.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    name = example_of(report)
+    if name is None or (report.get("package") or {}).get("package_id") == package_id:
+        return False
+    wanted = "pop_bang" if row["tuning"] == "burble" else row["tuning"]  # Burble is made from the pops
+    return split_strength(classify_profile(name))[0] != wanted
 
 
 def upgrade(overview: Path, fields: tuple[str, ...]) -> None:
@@ -220,10 +264,16 @@ class ReadyMade:
         self.folder.mkdir(parents=True, exist_ok=True)
         overview = self.folder / OVERVIEW
         upgrade(overview, self.FIELDS)
-        done = done_keys(overview)
+        package = self._package()
+        if package is None:
+            return
+        last = _last_rows(overview) if overview.exists() else {}
+        replace = {key: row for key, row in last.items() if stale(self.folder, row, package_id_of(package))}
+        done = done_keys(overview) - set(replace)
         fresh = not overview.exists()
         work = jobs(self.root)
-        self._say(f"{len(work)} ECU-softwareversies; {len(done)} tunings al eerder bekeken.")
+        self._say(f"{len(work)} ECU-softwareversies; {len(done)} tunings al eerder bekeken"
+                  + (f"; {len(replace)} opnieuw: hun voorbeeld telt niet meer als die tuning." if replace else "."))
         with overview.open("a", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=self.FIELDS, delimiter=";")
             if fresh:
@@ -245,19 +295,45 @@ class ReadyMade:
                     for profile in todo:
                         if not self._wait_idle():
                             return
-                        package = self.package()
-                        while package is None:  # the library is still loading
-                            self.current = "wacht op de bibliotheek"
-                            if self.stop_event.wait(30):
-                                return
-                            package = self.package()
+                        package = self._package()
+                        if package is None:
+                            return
                         self.current = f"{job['family']} {job['variant'][:40]}: {profile_label(profile)}"
-                        row = self._one(job, profile, package, folder, generate, export_result, GenerationRejected)
+                        key = (job["family"], job["variant"], profile)
+                        row = self._one(job, profile, package, folder, generate, export_result, GenerationRejected,
+                                        refresh=key in replace)
                         self._row(writer, handle, **row)
-                        done.add((job["family"], job["variant"], profile))
+                        done.add(key)
+                        if key in replace:
+                            self._retire(replace.pop(key), row)
         self._say("klaar met alle softwareversies")
 
-    def _one(self, job, profile, package, folder, generate, export_result, GenerationRejected) -> dict[str, Any]:
+    def _package(self):
+        """The active library; waits while it is still loading (None when stopped meanwhile)."""
+
+        package = self.package()
+        while package is None:
+            self.current = "wacht op de bibliotheek"
+            if self.stop_event.wait(30):
+                return None
+            package = self.package()
+        return package
+
+    def _retire(self, old: dict[str, str], new: dict[str, Any]) -> None:
+        """The file made from an example that no longer counts as its tuning moves to REPLACED."""
+
+        if new.get("bestand") == old["bestand"]:
+            return
+        for suffix in ("", ".rapport.json"):
+            source = self.folder / f"{old['bestand']}{suffix}"
+            if source.exists():
+                target = self.folder / REPLACED / f"{old['bestand']}{suffix}"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                source.replace(target)
+        self._say(f"vervangen: {old['bestand']} (het voorbeeld telt niet meer als {old['tuning']})")
+
+    def _one(self, job, profile, package, folder, generate, export_result, GenerationRejected,
+             refresh: bool = False) -> dict[str, Any]:
         """One tuning for one software: its originals in turn until one is not already tuned."""
 
         from .ols_versions import profile_label
@@ -288,7 +364,7 @@ class ReadyMade:
                     folder.mkdir(parents=True, exist_ok=True)
                     original_path.write_bytes(data)
                 name = f"{safe(profile_label(profile), 40)}_{result.output_sha256[:8]}.bin"
-                if not (folder / name).exists():
+                if refresh or not (folder / name).exists():  # a redo writes the report of the newer library
                     export_result(result, original_path, folder, name, package)
                 self.counts["gemaakt"] += 1
                 return dict(row, uitkomst="gemaakt", bewijs=result.evidence_level, reden="",
