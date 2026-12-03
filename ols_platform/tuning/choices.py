@@ -32,6 +32,11 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str]) -> l
 
     proven = sorted(profiles, key=lambda p: (p != "stage1", p != "stage2"))
     out = [(p, profile_label(p)) for p in proven]
+    # Stage + Vmax is tried wherever the stage is (the user, 3 Dec 2026: Stage 1 + Vmax for every
+    # ECU); it stays out of the list when it cannot be made
+    for stage in ("stage1", "stage2"):
+        if stage in profiles and f"{stage}+vmax" not in profiles:
+            out.append((f"{stage}+vmax", profile_label(f"{stage}+vmax") + TEST_SUFFIX))
     out += [(p, label) for label, p in version_choices(versions).items()]
     out += [(p, profile_label(p) + TEST_SUFFIX) for p in tests if p not in profiles]
     if any(p == "pop_bang" for p, _label in out):  # Burble: the pops at -15°, right after them

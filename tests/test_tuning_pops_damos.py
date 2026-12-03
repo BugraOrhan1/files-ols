@@ -84,7 +84,7 @@ class PopsDamosTests(unittest.TestCase):
         from ols_platform.tuning.choices import candidates
 
         found = candidates(["stage1", "pop_bang"], [], ["stage2"])
-        self.assertEqual([p for p, _l in found], ["stage1", "pop_bang", "burble", "stage2"])
+        self.assertEqual([p for p, _l in found], ["stage1", "pop_bang", "burble", "stage1+vmax", "stage2"])
 
 
 if __name__ == "__main__":
