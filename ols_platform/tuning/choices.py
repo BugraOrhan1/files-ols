@@ -67,10 +67,12 @@ def short_reason(message: str) -> str:
     return text[:160]
 
 
-# the file itself is a tuned file (normal or bench read alike): say so and offer nothing, a tune on
-# top of a tune doubles it. 'partially_tuned' (e.g. 1 of 40 maps) and 'possibly_tuned' only refuse that
-# one tuning: often just other standard values (an Ibiza with 1 of 40 still made good pops, 2 Dec 2026).
-EDITED = ("already_tuned", "other_modification_present")
+# the file itself is a tuned file (normal or bench read alike): the whole tune of a library project is in
+# it. Then say so and offer nothing: a tune on top of a tune doubles it. Weaker signs ('partially_tuned',
+# e.g. 1 of 40 maps; 'other_modification_present', one 8-byte piece of another tune; 'possibly_tuned')
+# refuse only that tuning: often just other standard values (an Ibiza 'VR' read with such a piece still
+# made good pops, 2 Dec 2026).
+EDITED = ("already_tuned",)
 
 
 def try_choice(make: Callable[[str], Any], profile: str) -> tuple[Any, str | None]:
