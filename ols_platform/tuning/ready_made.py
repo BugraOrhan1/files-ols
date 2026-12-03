@@ -34,7 +34,9 @@ REST = ("stage1", "stage2", "stage2+vmax", "e85", "start_stop_off")
 PROVEN = ("KNOWN_PAIR", "DONOR_TRANSFER", "EXACT")
 IDLE_SECONDS = 180        # pause while the page or app was used this recently
 MIN_FREE_GB = 300         # stop before the disk gets full
-ORIGINALS = 3             # an 'original' in a project can itself be tuned: then the next one of that software
+# An 'original' in a project can itself be tuned: then the next one of that software. 3 Dec 2026: for 89 software
+# versions the first 3 originals all held another tune, and 84 of them have 6 or more originals in the library.
+ORIGINALS = 6
 INPUT_TUNED = ("already_tuned", "partially_tuned", "possibly_tuned", "other_modification_present")
 # pops make no sense on a diesel (there 'popcorn' is only a lower rev limit)
 DIESEL = re.compile(r"(?i)(edc|md1|mdg1|\bsid|^sid|dcm|crd|ppd|dcu|dde|dcr|cr2|cr3|mjd|jtd|tdi|hdi|crdi|diesel|"
@@ -75,7 +77,10 @@ RETRY = (OLD_TEST_REASON, "Burble kan alleen met een damos", "Burble kan niet", 
          "Overzetten: Geen betrouwbaar voorbeeld", "konden niet veilig worden geplaatst",
          "Geen voorbeeld van deze software", "Geen betrouwbaar voorbeeld",
          # rows of before REASON_KEPT: the transfer's own reason was cut off behind this one
-         "voor deze softwarevariant niet getraind")
+         "voor deze softwarevariant niet getraind",
+         # every original tried was itself tuned: a newer program tries more of them (ORIGINALS)
+         "Open het ongewijzigde origineel", "Open het originele bestand", "lijkt al door een tuner bewerkt",
+         "lijkt mogelijk al bewerkt", "Een half bewerkt bestand")
 REASON_KEPT = 600  # characters of a refusal kept in the overview (the reason to try again is often at the end)
 
 
@@ -371,7 +376,9 @@ class ReadyMade:
                             bestand=str((folder / name).relative_to(self.folder)))
             except GenerationRejected as exc:
                 row.update(uitkomst="kan niet", reden=" ".join(exc.message.split())[:REASON_KEPT])
-                if exc.code not in INPUT_TUNED:  # about the software, not this one file: the next will not help
+                # about the software, not this one file: the next will not help; but a combination whose part
+                # finds this original tuned (part_code, generate._compose) may work on the next original
+                if exc.code not in INPUT_TUNED and (exc.details or {}).get("part_code") not in INPUT_TUNED:
                     break
             except Exception as exc:  # one file must not stop the rest
                 row.update(uitkomst="kan niet", reden=f"fout: {exc}"[:200])

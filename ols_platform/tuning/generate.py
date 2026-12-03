@@ -1012,7 +1012,8 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
             name, exc = refused
             if "+" not in name:  # a separate part cannot be made: no grouping without it helps
                 failure = GenerationRejected(earlier.code, f"{earlier.message} Samenstellen uit losse delen kan "
-                                             f"ook niet: {profile_label(name)}: {exc.message}")
+                                             f"ook niet: {profile_label(name)}: {exc.message}",
+                                             {"part_code": exc.code})
             continue
         output, conflicts, settled = settle(data, [p.output for p in pieces], way)
         if not conflicts:

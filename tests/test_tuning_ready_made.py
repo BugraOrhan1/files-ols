@@ -103,6 +103,53 @@ class ReadyMadeTests(unittest.TestCase):
                 builder._loop()  # a restart continues: nothing is made twice
                 self.assertEqual(len(calls), before)
 
+    def test_a_combination_whose_part_finds_the_original_tuned_tries_the_next_original(self):
+        # 3 Dec 2026: 22 Stage 1 + Vmax refusals said 'Samenstellen ... kan ook niet: Vmax: al getuned' after one
+        # original only; 89 software versions had all of their first 3 originals tuned.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library(root, [("SW_MIX", "MED17.5|16", "a" * 64, b"part-tuned-first"),
+                           ("SW_MIX", "MED17.5|16", "b" * 64, b"good-mix-second!"),
+                           ("SW_GAP", "MED17.1|16", "c" * 64, b"no-vmax-example!"),
+                           ("SW_GAP", "MED17.1|16", "d" * 64, b"never-reached!!!")])
+            calls = []
+
+            def generate(data, profile, package, contracts, test=False, **options):
+                calls.append(data)
+                if data.startswith(b"part-tuned"):
+                    raise GenerationRejected("profile_not_available", "Samenstellen uit losse delen kan ook niet: "
+                                             "Vmax: Dit bestand is al getuned.", {"part_code": "already_tuned"})
+                if data.startswith(b"no-vmax"):
+                    raise GenerationRejected("profile_not_available", "Samenstellen uit losse delen kan ook niet: "
+                                             "Vmax: geen voorbeeld.", {"part_code": "no_similar_original"})
+                return Made(data, profile, True)
+
+            def export(result, original, where, name, package):
+                (where / name).write_bytes(result.output)
+
+            builder = R.ReadyMade(Store(root), lambda: object(), lambda name: {}, threading.Lock(), lambda: 0.0,
+                                  profiles=("stage1+vmax",))
+            with mock.patch("ols_platform.tuning.generate.generate", generate), \
+                    mock.patch("ols_platform.tuning.export.export_result", export):
+                builder._loop()
+            with (root / R.FOLDER / R.OVERVIEW).open(encoding="utf-8") as handle:
+                rows = {r["software"]: r for r in csv.DictReader(handle, delimiter=";")}
+            self.assertEqual((rows["SW_MIX"]["uitkomst"], rows["SW_MIX"]["origineel"][:1]), ("gemaakt", "b"))
+            self.assertEqual((rows["SW_GAP"]["uitkomst"], rows["SW_GAP"]["origineel"][:1]), ("kan niet", "c"))
+            self.assertNotIn(b"never-reached!!!", calls)  # a missing example: another original does not help
+        self.assertEqual(R.ORIGINALS, 6)
+        # refusals of an original that was itself tuned are tried once more by a newer program (more originals)
+        for reason in ("Het bestand bevat al een andere bewerking (v2). Open het ongewijzigde origineel.",
+                       "Vmax: Dit bestand is al getuned: de wijzigingen van Vmax zitten er al in. Open het originele "
+                       "bestand.",
+                       "Dit bestand lijkt al door een tuner bewerkt: 20 van de 20 afwijkende waarden liggen al aan de "
+                       "kant waar 'stage 1' ze heen brengt.",
+                       "2 kaart(en) in dit bestand zijn al aangepast zoals bij stage 1 vmax; de rest niet. Een half "
+                       "bewerkt bestand wordt niet nog eens getuned (dat zou dubbel verhogen)."):
+            row = {"uitkomst": "kan niet", "code": "v1", "reden": reason}
+            self.assertTrue(R.retry(row, "v2"), reason)
+            self.assertFalse(R.retry(row, "v1"), reason)
+
     def test_old_overview_gets_the_new_column_and_old_test_refusals_are_tried_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             overview = Path(tmp) / R.OVERVIEW
