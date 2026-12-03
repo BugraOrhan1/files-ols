@@ -24,6 +24,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from .choices import EDITED
+
 FOLDER = "kant-en-klaar"
 OVERVIEW = "overzicht.csv"
 FIRST = ("stage1+vmax", "pop_bang", "burble")
@@ -200,8 +202,7 @@ class ReadyMade:
                                            bestand=str((where / name).relative_to(self.folder)))
                                 self.counts["gemaakt"] += 1
                             except GenerationRejected as exc:
-                                tuned_already = exc.code in ("already_tuned", "partially_tuned",
-                                                             "other_modification_present")
+                                tuned_already = exc.code in EDITED
                                 row.update(uitkomst="kan niet", reden=" ".join(exc.message.split())[:200])
                                 self.counts["kan niet"] += 1
                             except Exception as exc:  # one file must not stop the rest

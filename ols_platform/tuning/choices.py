@@ -68,8 +68,9 @@ def short_reason(message: str) -> str:
 
 
 # the file itself is a tuned file (normal or bench read alike): say so and offer nothing, a tune on
-# top of a tune doubles it. 'possibly_tuned' is left out: often only other standard values.
-EDITED = ("already_tuned", "partially_tuned", "other_modification_present")
+# top of a tune doubles it. 'partially_tuned' (e.g. 1 of 40 maps) and 'possibly_tuned' only refuse that
+# one tuning: often just other standard values (an Ibiza with 1 of 40 still made good pops, 2 Dec 2026).
+EDITED = ("already_tuned", "other_modification_present")
 
 
 def try_choice(make: Callable[[str], Any], profile: str) -> tuple[Any, str | None]:
