@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
+from .on_top import ON_TOP_TRIED
 from .choices import SAME_AS, label_of, match_info, same_as, short_reason, try_choice
 from .ols_versions import profile_label
 
@@ -172,7 +173,9 @@ class TuneService:
         if label is None:
             raise LookupError("Deze tuning hoort niet bij dit bestand.")
         result, why = try_choice(lambda p: self._prepare(session, p, 0)[0], profile)
-        if result is not None and result.identity.get("on_top_of"):
+        # the file is tuned when a tuning was added to its tune, or when that was tried (generate tries it only
+        # for a file it found tuned): from then on no TEST is offered for it
+        if (result is not None and result.identity.get("on_top_of")) or (why and ON_TOP_TRIED in why):
             session["tuned"] = True
         if result is not None and result.evidence_level == "TEST" and session.get("tuned"):
             result, why = None, "Een TEST wordt niet op een al getuned bestand gezet."

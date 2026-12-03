@@ -29,6 +29,7 @@ BASE_SIMILARITY = 0.90    # ... of at least this fingerprint similarity
 BASE_DIFFERENCE = 0.03    # share of bytes a tuned file differs from its factory file at most
 PROVEN = ("KNOWN_PAIR", "DONOR_TRANSFER", "EXACT", "MULTI_PROJECT")
 ADDABLE = ("pop_bang", "burble", "vmax", "launch_control", "start_stop_off", "stage1", "stage2", "e85")
+ON_TOP_TRIED = "Erbij zetten op de bestaande tune kan ook niet"
 _BLOCK = 4096
 
 
@@ -87,8 +88,7 @@ def add_on_top(data: bytes, profile_name: str, package, contracts: dict | None, 
     label = profile_label(split_strength(profile_name.partition("@")[0])[0])
 
     def no(why: str) -> GenerationRejected:
-        return GenerationRejected(refused.code, f"{refused.message} Erbij zetten op de bestaande tune kan ook "
-                                  f"niet: {why}", refused.details)
+        return GenerationRejected(refused.code, f"{refused.message} {ON_TOP_TRIED}: {why}", refused.details)
 
     if not addable(profile_name):
         raise no(f"{label} is een combinatie of een tuning die niet los op een getuned bestand wordt gezet.")

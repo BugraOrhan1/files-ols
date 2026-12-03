@@ -83,6 +83,34 @@ class ServerTests(unittest.TestCase):
             self.assertIn("klant auto_Stage-1_", response.headers["Content-Disposition"])
         self.assertEqual(len(list(self.out.glob("*.bin"))), 1)  # also kept on this PC, with its report
 
+    def test_a_tuned_file_offers_what_can_be_added_and_never_a_test(self):
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from ols_platform.tuning.generate import GenerationRejected
+        from ols_platform.tuning.on_top import ON_TOP_TRIED
+
+        opened = self.post("/api/open", self.pair.original, {"X-File-Name": "getuned.bin"})
+        service = self.web.service
+        service.sessions[opened["token"]]["candidates"].update(pop_bang="Pop & Bang", vmax="Vmax (TEST)")
+
+        def prepare(session, profile, level, avoid=None):
+            if profile == "stage1":
+                raise GenerationRejected("already_tuned", f"Al bewerkt. {ON_TOP_TRIED}: Stage 1 zit al in dit bestand.")
+            added = profile == "pop_bang"
+            return SimpleNamespace(evidence_level="COMBINED" if added else "TEST", notes=[], changes=[],
+                                   identity={"on_top_of": "s", "added_cells": 50} if added else {}), False, 1.0, b""
+
+        def check(profile):
+            return self.post("/api/check", json.dumps({"token": opened["token"], "profile": profile}).encode())
+
+        with mock.patch.object(service, "_prepare", prepare):
+            first, pops, test = check("stage1"), check("pop_bang"), check("vmax")
+        self.assertTrue(first["edited"] and not first["ok"])
+        self.assertEqual((pops["ok"], pops["label"], pops["match"], pops["on_top"]), (True, "Pop & Bang (erbij)", 100, True))
+        self.assertFalse(test["ok"])
+        self.assertIn("TEST", test["text"])
+
     def test_checksum_button_report_verify_explain_proposal(self):
         """Everything of the app's main screen also works on the page."""
 
