@@ -83,7 +83,7 @@ def candidates(rows: list[dict[str, Any]], is_diesel: Callable[[str], bool]) -> 
     have = {row["profile"] for row in rows}
     out = []
     for part in MAX_EXTRA:
-        if part in have or (part == "pop_bang" and is_diesel(rows[0]["family_key"])):
+        if part in have or (part == "pop_bang" and any(is_diesel(r["family_key"]) for r in rows)):
             continue
         found = 0
         for row in rows:
