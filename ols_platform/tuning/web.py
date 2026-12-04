@@ -29,7 +29,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from .on_top import ON_TOP_TRIED, TUNE_SEEN
-from .choices import SAME_AS, label_of, match_info, same_as, short_reason, try_choice
+from .choices import SAME_AS, label_of, match_info, match_text, part_failed, same_as, short_reason, try_choice
 from .ols_versions import profile_label
 
 PORT = 8765
@@ -173,7 +173,9 @@ class TuneService:
         label = session["candidates"].get(profile)
         if label is None:
             raise LookupError("Deze tuning hoort niet bij dit bestand.")
-        result, why = try_choice(lambda p: self._prepare(session, p, 0)[0], profile)
+        result, why = None, part_failed(profile, label, session.setdefault("failed", set()))
+        if why is None:
+            result, why = try_choice(lambda p: self._prepare(session, p, 0)[0], profile)
         # the file is tuned when a tuning was added to its tune, or when that was tried (generate tries it only
         # for a file it found tuned): from then on no TEST is offered for it
         if (result is not None and result.identity.get("on_top_of")) or (why and ON_TOP_TRIED in why):
@@ -192,6 +194,7 @@ class TuneService:
             if why:
                 result = None
         if result is None:
+            session.setdefault("failed", set()).add(profile)
             edited = why.startswith("EDITED:")  # the file is tuned: the page says so when nothing can be added
             if edited:
                 session["tuned"] = True
@@ -202,7 +205,8 @@ class TuneService:
         percent, proof = match_info(result)
         on_top = bool(result.identity.get("on_top_of"))
         return {"ok": True, "profile": profile, "label": label_of(label, result) + (" (erbij)" if on_top else ""),
-                "evidence": result.evidence_level, "match": percent, "proof": proof, "on_top": on_top}
+                "evidence": result.evidence_level, "match": percent, "match_text": match_text(result), "proof": proof,
+                "on_top": on_top}
 
     def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
         from .generate import generate
@@ -640,7 +644,7 @@ async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.len
   catch(e){a={ok:false};}
   if(!a.ok&&a.edited&&!edited)edited=a.text;
   if(run!==openRun)return;
-  if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label+(a.match!=null?` – match ${a.match}%`:"");o.title=a.proof||"";s.appendChild(o);
+  if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label+(a.match_text?` – ${a.match_text}`:"");o.title=a.proof||"";s.appendChild(o);
    if(first){first=false;s.value=a.profile;s.disabled=busy;await tune();}else if(!busy)s.disabled=false;}}
  $("checking").textContent=first?"":`${s.options.length} tuning(s) beschikbaar voor dit bestand.`;
  if(first){s.disabled=true;$("make").disabled=true;$("newversion").disabled=true;

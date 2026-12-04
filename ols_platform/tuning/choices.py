@@ -66,6 +66,14 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str],
             out.append((f"{stage}+vmax", profile_label(f"{stage}+vmax") + TEST_SUFFIX))
     out += [(p, label) for label, p in version_choices(versions).items()]
     out += [(p, profile_label(p) + TEST_SUFFIX) for p in tests if p not in profiles]
+    # Stage + Pop & Bang wherever the stage is (the user, 4 Dec 2026: the combinations stay next to the separate
+    # tunings). After its parts, so a part that cannot be made settles the combination at once (part_failed).
+    have = {p for p, _label in out}
+    for stage in ("stage1", "stage2"):
+        for extra in LATE_COMBINATIONS:
+            name = f"{stage}+{extra}"
+            if stage in profiles and name not in have:
+                out.append((name, profile_label(name) + TEST_SUFFIX))
     if any(p == "pop_bang" for p, _label in out):  # Burble: the pops at -15°, right after them
         at = next(i for i, (p, _label) in enumerate(out) if p == "pop_bang") + 1
         out.insert(at, ("burble", BURBLE_LABEL))
@@ -87,14 +95,39 @@ def label_of(label: str, result) -> str:
     return label
 
 
+LATE_COMBINATIONS = ("pop_bang",)
+
+
+def part_failed(profile: str, label: str, failed) -> str | None:
+    """Why a combination tried only because its stage exists cannot be made: one of its parts just failed."""
+
+    if not label.endswith(TEST_SUFFIX) or "+" not in profile:
+        return None
+    for part in profile.split("+"):
+        if part in failed:
+            return f"{profile_label(part)} kan voor dit bestand niet gemaakt worden, de combinatie dus ook niet."
+    return None
+
+
+def match_text(result) -> str:
+    """What stands behind a made choice: the match, or how it was found when no percentage exists."""
+
+    percent, _proof = match_info(result)
+    if percent is not None:
+        return f"match {percent}%"
+    identity = getattr(result, "identity", None) or {}
+    if str(identity.get("variant", "")).startswith("damos:"):
+        return "op kaartnaam (damos)"
+    return ""
+
+
 def shown_label(label: str, result) -> str:
     """The choice as the desktop app lists it: like the web page, with ' (erbij)' for an addition to a tune and
     the match behind it (the user, 4 Dec 2026: 'Stage 1 – match 100%' must be visible when the file fits)."""
 
     identity = getattr(result, "identity", None) or {}
-    percent, _proof = match_info(result)
-    return (label + (" (erbij)" if identity.get("on_top_of") else "")
-            + ("" if percent is None else f" – match {percent}%"))
+    text = match_text(result)
+    return label + (" (erbij)" if identity.get("on_top_of") else "") + (f" – {text}" if text else "")
 
 
 def edited_note(no: list[tuple[str, str]]) -> str | None:
@@ -177,15 +210,20 @@ def check_all(make: Callable[[str], Any], found: list[tuple[str, str]],
     """Try every candidate. Returns {'ok': [(profile, label, result)], 'no': [(label, why)]}."""
 
     ok, no = [], []
+    failed: set[str] = set()
     for number, (profile, label) in enumerate(found, 1):
         if progress:
             progress(number, len(found))
-        result, why = try_choice(make, profile)
+        why = part_failed(profile, label, failed)
+        result = None
+        if why is None:
+            result, why = try_choice(make, profile)
         if result is not None:
             why = same_as(profile, result, {p: r for p, _l, r in ok})
             if why:
                 result = None
         if result is None:
+            failed.add(profile)
             no.append((label, why))
         else:
             ok.append((profile, label_of(label, result), result))

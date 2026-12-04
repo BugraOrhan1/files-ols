@@ -62,7 +62,8 @@ class ChoicesTests(unittest.TestCase):
     def test_order_and_no_pops_with_vmax(self):
         found = C.candidates(["pop_bang+vmax", "stage2", "stage1+vmax", "stage1", "stage1+pop_bang+vmax"], [],
                              ["pop_bang", "vmax"])
-        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "stage2+vmax", "pop_bang", "burble", "vmax"])
+        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "stage2+vmax", "pop_bang", "burble", "vmax",
+                                                     "stage1+pop_bang", "stage2+pop_bang"])  # combinations last
         self.assertTrue(C.offered("stage2+vmax"))
         self.assertFalse(C.offered("pop_bang+vmax@12"))
 
@@ -109,6 +110,28 @@ class ShownLabelTests(unittest.TestCase):
         self.assertEqual(C.shown_label("Pop & Bang", R()), "Pop & Bang (erbij) – match 100%")
         R.evidence_level, R.identity = "TEST", {}
         self.assertEqual(C.shown_label("Vmax (TEST)", R()), "Vmax (TEST)")
+
+
+class CombinationTests(unittest.TestCase):
+    def test_a_combination_tried_for_its_stage_is_settled_by_a_part_that_failed(self):
+        calls = []
+
+        def make(profile):
+            calls.append(profile)
+            if profile == "pop_bang":
+                raise GenerationRejected("profile_not_available", "geen voorbeeld")
+
+            class R:
+                evidence_level, identity, notes, changes, output_sha256 = "KNOWN_PAIR", {}, [], [], profile
+            return R()
+
+        found = [("stage1", "Stage 1"), ("pop_bang", "Pop & Bang (TEST)"), ("stage1+pop_bang", "Stage 1 + Pop & Bang (TEST)")]
+        checked = C.check_all(make, found)
+        self.assertEqual(calls, ["stage1", "pop_bang"])  # the combination is not tried
+        self.assertEqual([p for p, _l, _r in checked["ok"]], ["stage1"])
+        self.assertIn("combinatie", checked["no"][-1][1])
+        # a combination the library has itself is tried whatever its parts did
+        self.assertIsNone(C.part_failed("stage1+pop_bang", "Stage 1 + Pop & Bang", {"pop_bang"}))
 
 
 class GearboxTests(unittest.TestCase):
