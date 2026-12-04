@@ -16,6 +16,40 @@ class Made:
 
 
 class ChoicesTests(unittest.TestCase):
+    def test_tune_aware_passes_a_proven_tune_on_and_refuses_a_test(self):
+        from types import SimpleNamespace
+
+        from ols_platform.tuning.choices import tune_aware
+        from ols_platform.tuning.generate import GenerationRejected
+
+        asked, seen = [], {}
+
+        def generate(profile, tuned):
+            asked.append((profile, tuned))
+            if profile == "stage1":
+                raise GenerationRejected("partially_tuned", "Half. Stage 1 zit al in dit bestand (9 van 9 waarden).")
+            return SimpleNamespace(evidence_level="TEST" if profile == "vmax" else "COMBINED", identity={})
+
+        make = tune_aware(generate, seen)
+        self.assertEqual(make("vmax").evidence_level, "TEST")  # nothing proven yet
+        with self.assertRaises(GenerationRejected):
+            make("stage1")
+        self.assertEqual(make("pop_bang").evidence_level, "COMBINED")
+        with self.assertRaises(GenerationRejected) as ctx:
+            make("vmax")
+        self.assertEqual(ctx.exception.code, "test_on_tuned")
+        self.assertEqual(asked, [("vmax", False), ("stage1", False), ("pop_bang", True), ("vmax", True)])
+
+    def test_short_reason_of_a_tuned_file_says_why_the_addition_failed(self):
+        from ols_platform.tuning.choices import short_reason
+        from ols_platform.tuning.on_top import ON_TOP_TRIED
+
+        text = (f"Profiel Pop & Bang is niet getraind. Overzetten: niets. {ON_TOP_TRIED}: de tune die al in het "
+                "bestand zit heeft 51 waarden veranderd die Pop & Bang ook zet (bijv. bij 0x6AE190). Dan zouden twee.")
+        self.assertEqual(short_reason(text), "Er zit al een tune in, erbij zetten kan niet: de tune die al in het "
+                         "bestand zit heeft 51 waarden veranderd die Pop & Bang ook zet")
+        self.assertEqual(short_reason("Niet getraind. Meer."), "Niet getraind")
+
     def test_order_and_no_pops_with_vmax(self):
         found = C.candidates(["pop_bang+vmax", "stage2", "stage1+vmax", "stage1", "stage1+pop_bang+vmax"], [],
                              ["pop_bang", "vmax"])

@@ -70,11 +70,18 @@ def edited_note(no: list[tuple[str, str]]) -> str | None:
 def short_reason(message: str) -> str:
     """The first sentence of a refusal, for the 'niet mogelijk' list."""
 
+    from .on_top import ON_TOP_TRIED
+
     text = " ".join((message or "").removeprefix("EDITED:").split())
-    for stop in (". ", "; "):
+    if ON_TOP_TRIED + ": " in text:  # a tuned file: why the addition failed says more than the first refusal
+        text = text.split(ON_TOP_TRIED + ": ", 1)[1]
+        head = "Er zit al een tune in, erbij zetten kan niet: "
+    else:
+        head = ""
+    for stop in (". ", "; ", " (bijv"):
         if stop in text:
             text = text.split(stop, 1)[0]
-    return text[:160]
+    return (head + text)[:200]
 
 
 # the file itself is a tuned file (normal or bench read alike): the whole tune of a library project is in
@@ -100,6 +107,30 @@ def try_choice(make: Callable[[str], Any], profile: str) -> tuple[Any, str | Non
         return None, "Te weinig geheugen op de server-pc om dit nu te proberen."
     except Exception as exc:  # a bug in one tuning must not hide the others
         return None, f"Fout bij het maken: {exc}"
+
+
+def tune_aware(generate: Callable[..., Any], seen: dict[str, bool]) -> Callable[[str], Any]:
+    """``generate(profile, tuned=...)`` made aware of a tune in the file: once a tuning proved one (its factory
+    file was found and the tune touched that tuning's maps), ``seen['tuned']`` is set, the next tunings are
+    made as additions to the tune, and a TEST is refused."""
+
+    from .generate import GenerationRejected
+    from .on_top import TUNE_SEEN
+
+    def make(profile: str):
+        try:
+            result = generate(profile, tuned=seen.get("tuned", False))
+        except GenerationRejected as exc:
+            if any(text in exc.message for text in TUNE_SEEN):
+                seen["tuned"] = True
+            raise
+        if result.identity.get("on_top_of"):
+            seen["tuned"] = True
+        if seen.get("tuned") and result.evidence_level == "TEST":
+            raise GenerationRejected("test_on_tuned", "Een TEST wordt niet op een al getuned bestand gezet.")
+        return result
+
+    return make
 
 
 def check_all(make: Callable[[str], Any], found: list[tuple[str, str]],

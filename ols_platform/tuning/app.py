@@ -540,6 +540,7 @@ class TunerApp:
         self.message.frame.pack(fill="x", anchor="n", pady=(16, 0))
 
         self.active_id = None
+        self._tune_seen: dict[str, dict[str, bool]] = {}  # per opened file: a tune was proven in it
         self.reload_package()
         self._after_ids["poll"] = self.root.after(1500, self.poll_background)
         self._after_ids["drain"] = self.root.after(120, self._drain)
@@ -870,8 +871,12 @@ class TunerApp:
                 profiles, versions = [], []
             found = candidates(profiles, versions, tests)
             # every tuning is made once; only what works is offered
-            checked = check_all(lambda p: generate(data, p, package, store.contracts(), test=True, on_top=True,
-                                                    **options), found)
+            from .choices import tune_aware
+
+            seen = self._tune_seen.setdefault(str(path), {})
+            checked = check_all(tune_aware(lambda p, tuned: generate(data, p, package, store.contracts(), test=True,
+                                                                     on_top=True, tuned=tuned, **options), seen),
+                                found)
             return family, variant, profiles, checked
 
         def done(result, error) -> None:
@@ -933,8 +938,8 @@ class TunerApp:
             return
 
         def work():
-            return generate(path.read_bytes(), profile, package, store.contracts(), strength=strength, test=True, on_top=True,
-                            **options)
+            return generate(path.read_bytes(), profile, package, store.contracts(), strength=strength, test=True,
+                            on_top=True, tuned=self._tune_seen.get(str(path), {}).get("tuned", False), **options)
 
         def done(result, error) -> None:
             if error is not None:
@@ -965,8 +970,8 @@ class TunerApp:
         self.new_version_button.configure(state="disabled")
 
         def work():
-            return generate(path.read_bytes(), profile, package, store.contracts(), avoid=avoid, strength=strength, on_top=True,
-                            **options)
+            return generate(path.read_bytes(), profile, package, store.contracts(), avoid=avoid, strength=strength,
+                            on_top=True, tuned=self._tune_seen.get(str(path), {}).get("tuned", False), **options)
 
         def done(result, error) -> None:
             if error is not None:
