@@ -170,7 +170,7 @@ class AppTests(unittest.TestCase):
             self.app.confirm_checksum()
         self.assertEqual(self.app._profile_key(), "pop_bang")
         self.assertTrue(self.app.strength_box.winfo_manager())  # shown for pops
-        self.assertEqual(list(self.app.profile_box["values"]), ["Pop & Bang"])  # Vmax (TEST) has no example: not shown
+        self.assertEqual(list(self.app.profile_box["values"]), ["Pop & Bang – match 100%"])  # Vmax (TEST) has no example: not shown
         self.assertEqual(self.app.result.output, pair.tuned)
         self.app.change_strength(1)
         self.assertEqual(self.app.strength_var.get(), "sterkte 115%")

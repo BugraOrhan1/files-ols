@@ -893,7 +893,9 @@ class TunerApp:
                           family["family_key"] if family else "-",
                           variant["variant_key"] if variant else "geen exacte variant (overzetten)",
                           ", ".join(p for p, _label, _r in checked["ok"]) or "niets", len(checked["no"]))
-            self.profile_map = {label: p for p, label, _r in checked["ok"]}
+            from .choices import shown_label
+
+            self.profile_map = {shown_label(label, r): p for p, label, r in checked["ok"]}
             self._made = {(str(path), p): r for p, _label, r in checked["ok"]}
             self.profile_box.configure(values=list(self.profile_map))
             if not self.profile_map:

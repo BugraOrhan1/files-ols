@@ -87,6 +87,16 @@ def label_of(label: str, result) -> str:
     return label
 
 
+def shown_label(label: str, result) -> str:
+    """The choice as the desktop app lists it: like the web page, with ' (erbij)' for an addition to a tune and
+    the match behind it (the user, 4 Dec 2026: 'Stage 1 – match 100%' must be visible when the file fits)."""
+
+    identity = getattr(result, "identity", None) or {}
+    percent, _proof = match_info(result)
+    return (label + (" (erbij)" if identity.get("on_top_of") else "")
+            + ("" if percent is None else f" – match {percent}%"))
+
+
 def edited_note(no: list[tuple[str, str]]) -> str | None:
     """When the file is already tuned: what was done to it (open the original)."""
 

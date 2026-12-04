@@ -99,6 +99,18 @@ class ChoicesTests(unittest.TestCase):
         self.assertEqual([p for p, _l, _r in checked["ok"]], ["stage1"])
 
 
+class ShownLabelTests(unittest.TestCase):
+    def test_the_desktop_list_shows_the_match_behind_a_choice(self):
+        class R:
+            evidence_level, identity, notes, changes = "KNOWN_PAIR", {}, [], []
+
+        self.assertEqual(C.shown_label("Stage 1", R()), "Stage 1 – match 100%")
+        R.evidence_level, R.identity = "DONOR_TRANSFER", {"on_top_of": "x", "added_cells": 5}
+        self.assertEqual(C.shown_label("Pop & Bang", R()), "Pop & Bang (erbij) – match 100%")
+        R.evidence_level, R.identity = "TEST", {}
+        self.assertEqual(C.shown_label("Vmax (TEST)", R()), "Vmax (TEST)")
+
+
 class GearboxTests(unittest.TestCase):
     def test_a_gearbox_file_gets_gearbox_choices_and_no_engine_tunings(self):
         from ols_platform.tuning.ols_versions import classify_profile
