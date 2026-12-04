@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
-from .on_top import ON_TOP_TRIED
+from .on_top import ON_TOP_TRIED, TUNE_SEEN
 from .choices import SAME_AS, label_of, match_info, same_as, short_reason, try_choice
 from .ols_versions import profile_label
 
@@ -177,6 +177,8 @@ class TuneService:
         # for a file it found tuned): from then on no TEST is offered for it
         if (result is not None and result.identity.get("on_top_of")) or (why and ON_TOP_TRIED in why):
             session["tuned"] = True
+        if (result is not None and result.identity.get("on_top_of")) or (why and any(t in why for t in TUNE_SEEN)):
+            session["tune_seen"] = True  # proven: the next choices are made as additions to the tune
         if result is not None and result.evidence_level == "TEST" and session.get("tuned"):
             result, why = None, "Een TEST wordt niet op een al getuned bestand gezet."
         twin = SAME_AS.get(profile)
@@ -216,9 +218,11 @@ class TuneService:
 
         data = session["path"].read_bytes()
         contracts, options = self.store.contracts(), self.options(session["name"])
+        tuned = bool(session.get("tune_seen"))
         name = None
         if avoid is None and factor == 1:  # the plain choice of a file: the same answer when opened again
-            name = result_cache.key(data, profile, package["package_id"], contracts, dict(options, on_top=True))
+            name = result_cache.key(data, profile, package["package_id"], contracts,
+                                    dict(options, on_top=True, tuned=tuned))
             hit = result_cache.load(self.store.root, name, data)
             if isinstance(hit, GenerationRejected):
                 raise hit
@@ -226,7 +230,7 @@ class TuneService:
                 return hit, pops, factor, data
         with self.lock:
             try:
-                result = generate(data, profile, package, contracts, avoid=avoid, on_top=True,
+                result = generate(data, profile, package, contracts, avoid=avoid, on_top=True, tuned=tuned,
                                   strength=None if factor == 1 else factor, test=not avoid, **options)
             except GenerationRejected as exc:
                 if name is not None:

@@ -119,6 +119,41 @@ class OnTopTests(unittest.TestCase):
         with mock.patch.object(G, "_generate_checked", plain), mock.patch.object(T, "find_base", lambda d, p: None):
             self.assertIs(G.generate(tuned, "pop_bang", object(), {}, on_top=True), recalculated)  # no factory file
 
+    def test_a_file_proven_tuned_gets_the_addition_where_its_software_lacks_the_tuning(self):
+        """A bench read of a tuned car: its software is recognised as one without pops ('niet getraind'), the
+        factory file has them. Once another tuning proved the tune, the addition is tried for that refusal too,
+        and it replaces a TEST."""
+
+        tuned = with_cells(STOCK, STAGE)
+        found = {"data": STOCK, "sha": "s" * 64, "differs": 6, "project": "P.ols", "vehicle": ""}
+        missing = G.GenerationRejected("profile_not_available", "Profiel Pop & Bang is niet getraind.")
+
+        def plain(data, profile_name, package, contracts, **options):
+            if data == STOCK:
+                return made(with_cells(STOCK, POPS))
+            raise missing
+
+        def test_made(data, profile_name, package, contracts, **options):
+            return made(with_cells(STOCK, POPS)) if data == STOCK else made(with_cells(tuned, {1000: b"ww"}), "TEST")
+
+        with mock.patch.object(T, "find_base", lambda d, p: found),                 mock.patch("ols_platform.tuning.checksums.CORRECTION_ENABLED", False):
+            with mock.patch.object(G, "_generate_checked", plain):
+                with self.assertRaises(G.GenerationRejected) as ctx:  # not proven tuned: refused as before
+                    G.generate(tuned, "pop_bang", object(), {}, on_top=True)
+                self.assertIs(ctx.exception, missing)
+                result = G.generate(tuned, "pop_bang", object(), {}, on_top=True, tuned=True)
+                self.assertEqual(result.output, with_cells(tuned, POPS))
+                self.assertEqual(result.evidence_level, "COMBINED")
+                with self.assertRaises(G.GenerationRejected) as ctx:  # a refusal about the input stays
+                    with mock.patch.object(G, "_generate_checked",
+                                           mock.Mock(side_effect=G.GenerationRejected("input_encrypted", "x"))):
+                        G.generate(tuned, "pop_bang", object(), {}, on_top=True, tuned=True)
+                self.assertEqual(ctx.exception.code, "input_encrypted")
+            with mock.patch.object(G, "_generate_checked", test_made):
+                self.assertEqual(G.generate(tuned, "pop_bang", object(), {}, on_top=True).evidence_level, "TEST")
+                result = G.generate(tuned, "pop_bang", object(), {}, on_top=True, tuned=True)
+                self.assertEqual((result.evidence_level, result.output), ("COMBINED", with_cells(tuned, POPS)))
+
     def test_differing_bytes(self):
         self.assertEqual(T.differing_bytes(STOCK, with_cells(STOCK, STAGE), 100), 6)
         self.assertGreater(T.differing_bytes(STOCK, bytes(SIZE), 10), 10)

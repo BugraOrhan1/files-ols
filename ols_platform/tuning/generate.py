@@ -854,14 +854,17 @@ def source_of(result: GenerationResult) -> str:
 
 
 def generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *, on_top: bool = False,
-             **options) -> GenerationResult:
+             tuned: bool = False, **options) -> GenerationResult:
     """:func:`_generate_checked`; with ``on_top`` a file that is already tuned gets the tuning added to the
     tune it holds where that is safe (see :mod:`.on_top`)."""
 
     try:
         plain = _generate_checked(data, profile_name, package, contracts, **options)
     except GenerationRejected as exc:
-        if not on_top or exc.code not in FINAL_CODES:
+        # ``tuned``: another tuning already proved a tune is in this file (a bench read of a tuned car). Its
+        # software is then often recognised as one without this tuning ('niet getraind'), while the factory
+        # file has it: the addition is tried for every refusal that is not about the input itself.
+        if not on_top or exc.code.startswith("input_") or (exc.code not in FINAL_CODES and not tuned):
             raise
         from .on_top import add_on_top
 
@@ -870,7 +873,9 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
         # Recalculated cells in a transfer: the file's values differ there from the example's original. When the
         # file is a tuned version of a library original, the clean way is the addition (a Golf 8 with Stage 1 in
         # it, 3 Dec 2026: the plain transfer recalculated the 2 ignition cells Stage 1 had changed).
-        if not on_top or plain.evidence_level != "DONOR_TRANSFER"                 or not any(c.get("method") == "omgerekend" for c in plain.changes):
+        test_on_tuned = tuned and plain.evidence_level == "TEST"  # never a TEST on a tune: the addition or nothing
+        if not on_top or not (test_on_tuned or (plain.evidence_level == "DONOR_TRANSFER"
+                                                and any(c.get("method") == "omgerekend" for c in plain.changes))):
             return plain
         from .on_top import add_on_top, addable
 
@@ -884,7 +889,8 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
         # Only a tune that touched this tuning's maps makes the addition the better way. A file that merely
         # differs from the library original elsewhere (a Seat Leon read whose own bytes differ, 3 Dec 2026) is
         # not a tuned file and keeps the plain transfer.
-        if not result.identity.get("settled_cells") and not result.identity.get("present_cells"):
+        touched = result.identity.get("settled_cells") or result.identity.get("present_cells")
+        if not test_on_tuned and not touched:
             return plain
     result.notes.insert(0, match_line(result))
     return _checksums_done(data, result)

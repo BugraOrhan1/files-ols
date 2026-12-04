@@ -111,6 +111,29 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(test["ok"])
         self.assertIn("TEST", test["text"])
 
+    def test_a_proven_tune_makes_the_next_choices_additions(self):
+        from unittest import mock
+
+        from ols_platform.tuning import generate as G
+        from ols_platform.tuning.on_top import ON_TOP_TRIED
+
+        opened = self.post("/api/open", self.pair.original, {"X-File-Name": "bench.bin"})
+        service = self.web.service
+        service.sessions[opened["token"]]["candidates"].update(pop_bang="Pop & Bang (TEST)")
+        asked = []
+
+        def generate(data, profile, package, contracts, **options):
+            asked.append((profile, options.get("tuned")))
+            if profile == "stage1":
+                raise G.GenerationRejected("partially_tuned", f"Half bewerkt. {ON_TOP_TRIED}: de tune die al in het "
+                                           "bestand zit heeft 28 waarden veranderd die Stage 1 ook zet.")
+            raise G.GenerationRejected("profile_not_available", "Niet getraind.")
+
+        with mock.patch.object(G, "generate", generate),                 mock.patch("ols_platform.tuning.result_cache.load", lambda *a, **k: None),                 mock.patch("ols_platform.tuning.result_cache.save", lambda *a, **k: None):
+            for profile in ("pop_bang", "stage1", "pop_bang"):
+                self.post("/api/check", json.dumps({"token": opened["token"], "profile": profile}).encode())
+        self.assertEqual(asked, [("pop_bang", False), ("stage1", False), ("pop_bang", True)])
+
     def test_checksum_button_report_verify_explain_proposal(self):
         """Everything of the app's main screen also works on the page."""
 

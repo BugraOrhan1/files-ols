@@ -30,6 +30,9 @@ BASE_DIFFERENCE = 0.03    # share of bytes a tuned file differs from its factory
 PROVEN = ("KNOWN_PAIR", "DONOR_TRANSFER", "EXACT", "MULTI_PROJECT")
 ADDABLE = ("pop_bang", "burble", "vmax", "launch_control", "start_stop_off", "stage1", "stage2", "e85")
 ON_TOP_TRIED = "Erbij zetten op de bestaande tune kan ook niet"
+# phrases of add_on_top that prove a tune is in the file: its factory file was found and the tune touched
+# (or already holds) the maps of a tuning
+TUNE_SEEN = ("de tune die al in het bestand zit heeft", "zit al in dit bestand (")
 _BLOCK = 4096
 
 
