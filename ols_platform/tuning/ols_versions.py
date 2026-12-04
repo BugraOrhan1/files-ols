@@ -134,6 +134,10 @@ COMPONENTS: list[tuple[str, str, re.Pattern]] = [
         ("evap_off", "EVAP OFF", r"evap"),
         ("tva_off", "TVA OFF", r"\btva\b"),
         ("e85", "E85/Flex", r"\be85\b|flex ?fuel"),
+        # a gearbox control unit's tune as tuners name it when they say no stage ('TCU Tuning', 'DSG-Remap',
+        # 'gearbox_mod'): about 130 library versions on DQ250/DQ500/DQ200 were not learned (4 Dec 2026)
+        ("gearbox", "Versnellingsbak-tune", r"\btcu ?-?(tun|remap|mod)|\bdsg ?-?(tun|remap|mod)|"
+                                             r"gearbox ?-?(tun|remap|mod)|getriebe ?-?(tun|opt|soft)"),
     )
 ]
 COMPONENT_LABELS = {key: label for key, label, _ in COMPONENTS}

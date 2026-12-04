@@ -99,6 +99,22 @@ class ChoicesTests(unittest.TestCase):
         self.assertEqual([p for p, _l, _r in checked["ok"]], ["stage1"])
 
 
+class GearboxTests(unittest.TestCase):
+    def test_a_gearbox_file_gets_gearbox_choices_and_no_engine_tunings(self):
+        from ols_platform.tuning.ols_versions import classify_profile
+
+        for key in ("DQ250|1048576", "ZF8HP|2097152", "DL501 GEN2|a", "EGS52|y"):
+            self.assertTrue(C.is_gearbox(key), key)
+        for key in ("MED17.5|2097152", "EDC17C46|2097152", "SIMOS18|x", "MEVD17.2.G|x", "SID807|x", "ME7.5|z"):
+            self.assertFalse(C.is_gearbox(key), key)
+        self.assertEqual([classify_profile(n) for n in ("TCU Tuning", "DSG-Remap", "gearbox_mod", "dsg stage 1")],
+                         ["gearbox", "gearbox", "gearbox", "stage1"])
+        found = C.candidates(["stage1", "launch_control", "gearbox", "e85", "pop_bang"], [], ["vmax"], "DQ250|1048576")
+        self.assertEqual(found, [("stage1", "Versnellingsbak: Stage 1"),
+                                 ("launch_control", "Versnellingsbak: Launch control"),
+                                 ("gearbox", "Versnellingsbak-tune")])
+
+
 class PracticeMemoryTests(unittest.TestCase):
     def test_practice_leaves_room_for_the_server(self):
         from ols_platform.tuning.practice import practice_workers

@@ -12,6 +12,7 @@ import re
 from typing import Any, Callable
 
 from .ols_versions import profile_label, split_strength
+import re
 
 TEST_SUFFIX = " (TEST)"
 BURBLE_LABEL = "Burble (pops tot -15°)"
@@ -37,6 +38,18 @@ def pops_on_diesel(profile: str, family_key: str) -> bool:
     return bool(parts & {"pop_bang", "burble"}) and is_diesel(family_key)
 
 
+GEARBOX = re.compile(r"(?i)\bdq ?\d{3}|\bdl ?\d{3}|\bdsg\b|[5-9]hp ?\d*|\btcu|\begs ?\d*\b|\bvgs|\bal ?\d{3}\b|"
+                     r"getriebe|gearbox|\bdkg\b|\btemic\b|\bmm9gfh")
+GEARBOX_PREFIX = "Versnellingsbak: "
+ENGINE_ONLY = {"pop_bang", "burble", "vmax", "e85", "start_stop_off"}
+
+
+def is_gearbox(family_key: str) -> bool:
+    """The file is of a gearbox control unit (DSG DQ250/DQ500/DQ200, ZF 8HP, ...), not of an engine."""
+
+    return bool(GEARBOX.search(family_key or ""))
+
+
 def candidates(profiles: list[str], versions: list[dict], tests: list[str],
                family_key: str = "") -> list[tuple[str, str]]:
     """(profile, label) in the order they are tried: Stage 1 first, then the
@@ -56,7 +69,11 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str],
     if any(p == "pop_bang" for p, _label in out):  # Burble: the pops at -15°, right after them
         at = next(i for i, (p, _label) in enumerate(out) if p == "pop_bang") + 1
         out.insert(at, ("burble", BURBLE_LABEL))
-    return [(p, label) for p, label in out if offered(p) and not pops_on_diesel(p, family_key)]
+    out = [(p, label) for p, label in out if offered(p) and not pops_on_diesel(p, family_key)]
+    if is_gearbox(family_key):  # a gearbox has no pops, Vmax or E85 of its own; its choices say what they tune
+        out = [(p, label if label.startswith("Versnellingsbak") else GEARBOX_PREFIX + label) for p, label in out
+               if not set(split_strength(p.partition("@")[0])[0].split("+")) & ENGINE_ONLY]
+    return out
 
 
 def label_of(label: str, result) -> str:
