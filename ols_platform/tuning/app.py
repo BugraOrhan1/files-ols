@@ -897,6 +897,12 @@ class TunerApp:
 
             self.profile_map = {shown_label(label, r): p for p, label, r in checked["ok"]}
             self._made = {(str(path), p): r for p, _label, r in checked["ok"]}
+            from .choices import tuned_note
+
+            self._tuned_note = tuned_note([why for _label, why in checked["no"]],
+                                          any(r.identity.get("on_top_of") for _p, _l, r in checked["ok"]))
+            if self._tuned_note:
+                self.log.warning("Al getuned: %s", self._tuned_note)
             self.profile_box.configure(values=list(self.profile_map))
             if not self.profile_map:
                 from .choices import edited_note
@@ -1024,6 +1030,9 @@ class TunerApp:
             self.message.show("ok", f"{label}Overgezet – klaar om te maken", "\n".join(lines))
         else:
             self.message.show("ok", f"{label}Herkend – klaar om te maken", "\n".join(lines))
+        if getattr(self, "_tuned_note", None):  # said with every choice, not only when nothing can be made
+            self.message.show("warn", "LET OP: dit bestand is al getuned",
+                              self._tuned_note + "\n\n" + "\n".join(lines))
 
     def make_proposal(self) -> None:
         """Review list for software without an example (never a flash file)."""

@@ -130,6 +130,25 @@ def shown_label(label: str, result) -> str:
     return label + (" (erbij)" if identity.get("on_top_of") else "") + (f" – {text}" if text else "")
 
 
+_IN_FILE = re.compile("([^.:]+ zit al in dit bestand [(][^)]*[)])")
+
+
+def tuned_note(reasons, added: bool = False) -> str | None:
+    """What to tell the user when the opened file already holds a tune (a VW Up bench read with Stage 1 in it,
+    4 Dec 2026: E85 could be added, so nothing said the file was tuned). ``reasons``: why choices were refused;
+    ``added``: a choice was made as an addition to the tune."""
+
+    from .on_top import ON_TOP_TRIED, TUNE_SEEN
+
+    reasons = [r for r in reasons if r]
+    what = next((m.group(1).strip() for r in reasons for m in [_IN_FILE.search(r)] if m), None)
+    if what is None and not added and not any(t in r for r in reasons for t in (TUNE_SEEN[0], ON_TOP_TRIED, "EDITED:")):
+        return None
+    head = f"{what}." if what else "Er zit al een tune van een tuner in dit bestand."
+    return (f"{head} Dit is dus niet het fabrieksbestand. Alleen wat veilig bovenop die tune kan, staat in de "
+            "lijst (met 'erbij'); voor een schone tune is het fabrieksbestand nodig.")
+
+
 def edited_note(no: list[tuple[str, str]]) -> str | None:
     """When the file is already tuned: what was done to it (open the original)."""
 

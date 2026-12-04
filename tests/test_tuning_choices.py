@@ -134,6 +134,17 @@ class CombinationTests(unittest.TestCase):
         self.assertIsNone(C.part_failed("stage1+pop_bang", "Stage 1 + Pop & Bang", {"pop_bang"}))
 
 
+class TunedNoteTests(unittest.TestCase):
+    def test_a_file_that_already_holds_a_tune_is_always_said(self):
+        why = ("Er zit al een tune in, erbij zetten kan niet: Stage 1 zit al in dit bestand (453 van 453 waarden "
+               "staan er al zo).")
+        note = C.tuned_note(["Profiel Vmax is niet getraind", why])
+        self.assertTrue(note.startswith("Stage 1 zit al in dit bestand (453 van 453 waarden staan er al zo)."))
+        self.assertIn("niet het fabrieksbestand", note)
+        self.assertIsNone(C.tuned_note(["Profiel Vmax is voor deze softwarevariant niet getraind", None]))
+        self.assertIn("al een tune", C.tuned_note([], added=True))  # a choice was made as an addition
+
+
 class GearboxTests(unittest.TestCase):
     def test_a_gearbox_file_gets_gearbox_choices_and_no_engine_tunings(self):
         from ols_platform.tuning.ols_versions import classify_profile

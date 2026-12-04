@@ -29,7 +29,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from .on_top import ON_TOP_TRIED, TUNE_SEEN
-from .choices import SAME_AS, label_of, match_info, match_text, part_failed, same_as, short_reason, try_choice
+from .choices import SAME_AS, label_of, match_info, match_text, part_failed, same_as, tuned_note, short_reason, try_choice
 from .ols_versions import profile_label
 
 PORT = 8765
@@ -195,18 +195,20 @@ class TuneService:
                 result = None
         if result is None:
             session.setdefault("failed", set()).add(profile)
+            session.setdefault("reasons", []).append(why)
             edited = why.startswith("EDITED:")  # the file is tuned: the page says so when nothing can be added
             if edited:
                 session["tuned"] = True
             why = why.removeprefix("EDITED:")
             return {"ok": False, "profile": profile, "label": label, "reason": short_reason(why), "text": why,
-                    "edited": edited}
+                    "edited": edited, "tuned_note": tuned_note(session.get("reasons", []), session.get("tune_seen"))}
         session["checked"][profile] = result
         percent, proof = match_info(result)
         on_top = bool(result.identity.get("on_top_of"))
         return {"ok": True, "profile": profile, "label": label_of(label, result) + (" (erbij)" if on_top else ""),
                 "evidence": result.evidence_level, "match": percent, "match_text": match_text(result), "proof": proof,
-                "on_top": on_top}
+                "on_top": on_top,
+                "tuned_note": tuned_note(session.get("reasons", []), on_top or bool(session.get("tune_seen")))}
 
     def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
         from .generate import generate
@@ -605,6 +607,7 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <div class="card"><h2>2 · Tuning</h2><div class="row"><select id="profile" disabled></select>
 <span id="pops" class="row" hidden><button id="softer">Zachter</button><span id="strength">sterkte 100%</span><button id="harder">Harder</button></span></div>
 <div id="checking" class="muted" style="margin-top:6px"></div>
+<div id="tuned" style="display:none;margin-top:8px;padding:8px 10px;border:2px solid #b45309;border-radius:6px;background:#fff7ed;color:#7c2d12;font-weight:600"></div>
 <div class="muted" style="margin-top:6px">Alleen tunings die voor dit bestand echt gemaakt zijn, staan in de lijst. Met (TEST) erachter: niet bewezen voor dit bestand, eerst op de auto testen.</div></div>
 <div class="card"><h2>3 · Getunde BIN</h2><div class="row"><button id="make" class="primary" disabled>Maak getunde BIN</button>
 <button id="checksum" hidden>Checksum vastleggen…</button>
@@ -637,12 +640,14 @@ $("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(tru
   await checkAll(j);}
  catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
 async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.length;let first=true,edited=null;
+ $("tuned").style.display="none";
  show("info","Beschikbare tunings worden gezocht…","Alleen tunings die voor dit bestand echt gemaakt kunnen worden, komen in de lijst.");
  for(let i=0;i<n;i++){const c=j.candidates[i];if(run!==openRun)return;
   $("checking").textContent=`Bezig met zoeken: ${i+1} van ${n}…`;
   let a;try{a=await call("/api/check",{method:"POST",body:JSON.stringify({token,profile:c.profile})});}
   catch(e){a={ok:false};}
   if(!a.ok&&a.edited&&!edited)edited=a.text;
+  if(a.tuned_note){$("tuned").textContent="LET OP: dit bestand is al getuned. "+a.tuned_note;$("tuned").style.display="block";}
   if(run!==openRun)return;
   if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label+(a.match_text?` – ${a.match_text}`:"");o.title=a.proof||"";s.appendChild(o);
    if(first){first=false;s.value=a.profile;s.disabled=busy;await tune();}else if(!busy)s.disabled=false;}}
