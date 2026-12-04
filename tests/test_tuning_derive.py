@@ -59,6 +59,10 @@ class DeriveTests(unittest.TestCase):
         on_diesel = [dict(r, family_key="EDC17C46|2097152") for r in rows]
         self.assertEqual([part for part, _c, _b in D.candidates(on_diesel, diesel)], ["vmax"])
         self.assertEqual(D.candidates([row("stage1+dpf_off", "x"), row("stage1", "y")], diesel), [])  # no emission
+        # a combination that also switches something off is never taken apart
+        for extra in ("cat_off", "dpf_off", "dtc_off", "hardcut", "other"):
+            mixed = [row(f"stage1+{extra}+vmax", "combo"), row(f"stage1+{extra}", "base")]
+            self.assertEqual(D.candidates(mixed, diesel), [], extra)
 
     def test_a_derived_name_keeps_its_tuning(self):
         name = D.derived_name("vmax", "Stage 1 + Vmax 300 km/h", "Stage 1")

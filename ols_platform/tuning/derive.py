@@ -70,6 +70,13 @@ def separate(original: bytes, base: bytes, combination: bytes, part: str) -> tup
     return bytes(out), f"{2 * len(extra)} bytes; {disagree} bytes van de basis anders"
 
 
+def plain(parts: list[str]) -> bool:
+    """Only stages and the tunings derived here: a combination that also switches something off (emission
+    parts, fault codes, a changed rev limit) is never taken apart, its values were made for that car."""
+
+    return all(p in MAX_EXTRA or (p.startswith("stage") and p[5:].isdigit()) for p in parts)
+
+
 def candidates(rows: list[dict[str, Any]], is_diesel: Callable[[str], bool]) -> list[tuple[str, dict, list[dict]]]:
     """(part, combination row, base rows) for one original's library rows: every part it has only in combination."""
 
@@ -81,7 +88,7 @@ def candidates(rows: list[dict[str, Any]], is_diesel: Callable[[str], bool]) -> 
         found = 0
         for row in rows:
             parts = row["profile"].split("+")
-            if part not in parts or len(parts) < 2 or part_of_name(row["name"]):
+            if part not in parts or len(parts) < 2 or part_of_name(row["name"]) or not plain(parts):
                 continue
             wanted = "+".join(p for p in parts if p != part)
             bases = sorted((b for b in rows if b["profile"] == wanted and not part_of_name(b["name"])),
