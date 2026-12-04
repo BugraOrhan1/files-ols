@@ -11,7 +11,7 @@ import re
 
 from typing import Any, Callable
 
-from .ols_versions import profile_label
+from .ols_versions import profile_label, split_strength
 
 TEST_SUFFIX = " (TEST)"
 BURBLE_LABEL = "Burble (pops tot -15°)"
@@ -26,7 +26,19 @@ def offered(profile: str) -> bool:
     return not {"pop_bang", "vmax"} <= parts
 
 
-def candidates(profiles: list[str], versions: list[dict], tests: list[str]) -> list[tuple[str, str]]:
+def pops_on_diesel(profile: str, family_key: str) -> bool:
+    """Pop & Bang or Burble asked for a diesel ECU. Tuners' 'Popcorn' versions of a diesel are a changed rev
+    limit, not pops (4 Dec 2026: such versions were offered as Pop & Bang for EDC16/EDC17 files); Kant-en-klaar
+    already left them out."""
+
+    from .ready_made import is_diesel
+
+    parts = set(split_strength(profile.partition("@")[0])[0].split("+"))
+    return bool(parts & {"pop_bang", "burble"}) and is_diesel(family_key)
+
+
+def candidates(profiles: list[str], versions: list[dict], tests: list[str],
+               family_key: str = "") -> list[tuple[str, str]]:
     """(profile, label) in the order they are tried: Stage 1 first, then the
     proven tunings, every separate version, and last the TEST-only ones."""
 
@@ -44,7 +56,7 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str]) -> l
     if any(p == "pop_bang" for p, _label in out):  # Burble: the pops at -15°, right after them
         at = next(i for i, (p, _label) in enumerate(out) if p == "pop_bang") + 1
         out.insert(at, ("burble", BURBLE_LABEL))
-    return [(p, label) for p, label in out if offered(p)]
+    return [(p, label) for p, label in out if offered(p) and not pops_on_diesel(p, family_key)]
 
 
 def label_of(label: str, result) -> str:

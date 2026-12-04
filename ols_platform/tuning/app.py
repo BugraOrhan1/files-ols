@@ -869,7 +869,8 @@ class TunerApp:
                     raise
                 family = variant = None
                 profiles, versions = [], []
-            found = candidates(profiles, versions, tests)
+            found = candidates(profiles, versions, tests,
+                               " ".join(str((family or {}).get(k) or "") for k in ("family_key", "ecu_type")))
             # every tuning is made once; only what works is offered
             from .choices import tune_aware
 

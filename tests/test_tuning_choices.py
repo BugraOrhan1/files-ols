@@ -40,6 +40,15 @@ class ChoicesTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "test_on_tuned")
         self.assertEqual(asked, [("vmax", False), ("stage1", False), ("pop_bang", True), ("vmax", True)])
 
+    def test_no_pops_or_burble_on_a_diesel_ecu(self):
+        from ols_platform.tuning.choices import candidates
+
+        found = [p for p, _l in candidates(["stage1", "pop_bang", "stage1+pop_bang"], [], ["vmax"], "EDC17C46|2097152")]
+        self.assertEqual(found, ["stage1", "stage1+vmax", "vmax"])
+        petrol = [p for p, _l in candidates(["stage1", "pop_bang"], [], ["vmax"], "MED17.5.5|2097152 MED17.5.5")]
+        self.assertIn("pop_bang", petrol)
+        self.assertIn("burble", petrol)
+
     def test_short_reason_of_a_tuned_file_says_why_the_addition_failed(self):
         from ols_platform.tuning.choices import short_reason
         from ols_platform.tuning.on_top import ON_TOP_TRIED

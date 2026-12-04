@@ -155,7 +155,8 @@ class TuneService:
                 family, profiles, versions, notice = None, [], [], exc.message
         # only candidates: the page asks /api/check for each and shows a tuning only once it was made
         found = candidates(profiles, versions, test_choices(profiles) if family is not None else
-                           unknown_file_choices(GenerationRejected("no_family", "")))
+                           unknown_file_choices(GenerationRejected("no_family", "")),
+                           " ".join(str((family or {}).get(k) or "") for k in ("family_key", "ecu_type")))
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
                                 "candidates": dict(found), "checked": {}}
