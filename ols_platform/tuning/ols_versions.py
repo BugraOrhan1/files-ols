@@ -182,6 +182,8 @@ def classify_profile(name: str) -> str:
     """
 
     # '_' is a regex word character, so 'dpf_off' or 'catalyst_off' would slip past \b patterns.
+    if name.startswith("afgeleid:"):  # a separate tuning derived from a combination (see .derive)
+        return name[len("afgeleid:"):].split(":", 1)[0].strip() or "other"
     normalized = re.sub(r"\s+", " ", name.replace("_", " ").strip().lower())
     if normalized in _ORIGINAL:
         return "original"

@@ -103,6 +103,9 @@ def build_parser() -> argparse.ArgumentParser:
     pro.add_argument("--profile", default="stage1")
     pro.add_argument("--ecu", help="ECU-type, bijv. EDC17CP44 (standaard: herkennen in het bestand).")
     pro.add_argument("--output-dir", type=Path, required=True)
+    drv = sub.add_parser("derive", help="Losse tunings afleiden uit combinaties (Vmax uit Stage 1 + Vmax) en "
+                         "daarna het pakket opnieuw leren.")
+    drv.add_argument("--no-train", action="store_true", help="Alleen afleiden, het pakket niet opnieuw leren.")
     sub.add_parser("packages", help="Toon pakketten.")
     sub.add_parser("rollback", help="Activeer de vorige pakketversie.")
     inst = sub.add_parser("install-package")
@@ -195,6 +198,17 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command in ("explain", "review", "relations", "fingerprint-index", "evaluate-matching"):
         return _evidence_command(args, store)
+    if args.command == "derive":
+        from .derive import derive_all
+        from .library import Library
+
+        made = derive_all(store.root, progress=lambda m: print(m, flush=True))
+        if args.no_train or not made:
+            return 0
+        result = Library(store).train(progress=lambda m: print(m, flush=True))
+        print(f"Nieuwe versie actief: {result['package_id']}, {result['pairs_used']} voorbeelden."
+              if result["installed"] else "Geen nieuwe versie.", flush=True)
+        return 0
     if args.command == "update-library":
         from .background import run_update
 

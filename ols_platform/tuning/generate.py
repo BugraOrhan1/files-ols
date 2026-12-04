@@ -853,6 +853,20 @@ def source_of(result: GenerationResult) -> str:
     return f"variant:{result.variant_key}|{result.profile}"
 
 
+DERIVED_NOTE = ("AFGELEID VOORBEELD: deze tuning is het deel dat een tuner in zijn combinatie bovenop de basisversie "
+                "zette (zie de versienaam); als losse tuning heeft de tuner hem niet zo opgeslagen. Controleer de "
+                "kaarten in WinOLS.")
+
+
+def _derived(result: GenerationResult) -> GenerationResult:
+    """Says so when the example used is a derived one (see :mod:`.derive`)."""
+
+    name = str(result.identity.get("version_name") or "")
+    if name.startswith("afgeleid:") and DERIVED_NOTE not in result.notes:
+        result.notes.append(DERIVED_NOTE)
+    return result
+
+
 def generate(data: bytes, profile_name: str, package, contracts: dict | None = None, *, on_top: bool = False,
              tuned: bool = False, **options) -> GenerationResult:
     """:func:`_generate_checked`; with ``on_top`` a file that is already tuned gets the tuning added to the
@@ -876,24 +890,24 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
         test_on_tuned = tuned and plain.evidence_level == "TEST"  # never a TEST on a tune: the addition or nothing
         if not on_top or not (test_on_tuned or (plain.evidence_level == "DONOR_TRANSFER"
                                                 and any(c.get("method") == "omgerekend" for c in plain.changes))):
-            return plain
+            return _derived(plain)
         from .on_top import add_on_top, addable
 
         if not addable(profile_name):
-            return plain
+            return _derived(plain)
         try:
             result = add_on_top(data, profile_name, package, contracts,
                                 GenerationRejected("possibly_tuned", ""), options)
         except GenerationRejected:
-            return plain
+            return _derived(plain)
         # Only a tune that touched this tuning's maps makes the addition the better way. A file that merely
         # differs from the library original elsewhere (a Seat Leon read whose own bytes differ, 3 Dec 2026) is
         # not a tuned file and keeps the plain transfer.
         touched = result.identity.get("settled_cells") or result.identity.get("present_cells")
         if not test_on_tuned and not touched:
-            return plain
+            return _derived(plain)
     result.notes.insert(0, match_line(result))
-    return _checksums_done(data, result)
+    return _checksums_done(data, _derived(result))
 
 
 def _generate_checked(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
