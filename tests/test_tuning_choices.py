@@ -121,6 +121,8 @@ class GearboxTests(unittest.TestCase):
             self.assertFalse(C.is_gearbox(key), key)
         self.assertEqual([classify_profile(n) for n in ("TCU Tuning", "DSG-Remap", "gearbox_mod", "dsg stage 1")],
                          ["gearbox", "gearbox", "gearbox", "stage1"])
+        self.assertEqual(classify_profile("Stage 1 met TCU tuning"), "stage1")  # an engine tune stays its stage
+        self.assertEqual(classify_profile("Gearbox_mod is ok 10% shift 350nm launch"), "launch_control")
         found = C.candidates(["stage1", "launch_control", "gearbox", "e85", "pop_bang"], [], ["vmax"], "DQ250|1048576")
         self.assertEqual(found, [("stage1", "Versnellingsbak: Stage 1"),
                                  ("launch_control", "Versnellingsbak: Launch control"),

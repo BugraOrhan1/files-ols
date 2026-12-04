@@ -207,6 +207,10 @@ def classify_profile(name: str) -> str:
             parts.append(key)
     if any(key not in parts and pattern.search(normalized) for key, pattern in _HIDDEN_OF):
         return "other"
+    # the gearbox tune counts only named on its own: 'Stage 1 met TCU tuning' on an engine ECU stays a Stage 1
+    # (4 Dec 2026: 110 engine examples would have left their stage)
+    if "gearbox" in parts and len(parts) > 1:
+        parts.remove("gearbox")
     if no_pops and "pop_bang" in parts:
         return "other"
     if "vmax" in parts and any(int(number) * (1.609 if unit == "mph" else 1) < VMAX_SET_BELOW
