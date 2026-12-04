@@ -149,6 +149,11 @@ class ReadyMadeTests(unittest.TestCase):
             row = {"uitkomst": "kan niet", "code": "v1", "reden": reason}
             self.assertTrue(R.retry(row, "v2"), reason)
             self.assertFalse(R.retry(row, "v1"), reason)
+        # a TEST is measured again by a newer program (a real example may have come); a Burble never
+        self.assertTrue(R.retry({"uitkomst": "TEST", "code": "v1", "tuning": "vmax"}, "v2"))
+        self.assertFalse(R.retry({"uitkomst": "TEST", "code": "v2", "tuning": "vmax"}, "v2"))
+        self.assertFalse(R.retry({"uitkomst": "TEST", "code": "v1", "tuning": "burble"}, "v2"))
+        self.assertFalse(R.retry({"uitkomst": "gemaakt", "code": "v1", "tuning": "vmax"}, "v2"))
 
     def test_old_overview_gets_the_new_column_and_old_test_refusals_are_tried_again(self):
         with tempfile.TemporaryDirectory() as tmp:

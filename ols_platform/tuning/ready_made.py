@@ -96,8 +96,11 @@ def _last_rows(overview: Path) -> dict[tuple[str, str, str], dict[str, str]]:
 
 def retry(row: dict[str, str], stamp: str) -> bool:
     # a Burble that cannot be made is left alone (the user, 3 Dec 2026): a newer program does not try it again
-    return (row.get("uitkomst") == "kan niet" and row.get("code") != stamp and row.get("tuning") != "burble"
-            and any(part in (row.get("reden") or "") for part in RETRY))
+    if row.get("code") == stamp or row.get("tuning") == "burble":
+        return False
+    # a TEST is measured again by a newer program: a real example may have come (derived ones, 4 Dec 2026)
+    return row.get("uitkomst") == "TEST" or (
+        row.get("uitkomst") == "kan niet" and any(part in (row.get("reden") or "") for part in RETRY))
 
 
 def done_keys(overview: Path, stamp: str | None = None) -> set[tuple[str, str, str]]:
@@ -284,9 +287,16 @@ class ReadyMade:
             writer = csv.DictWriter(handle, fieldnames=self.FIELDS, delimiter=";")
             if fresh:
                 writer.writeheader()
+            # what is made again comes first: in the order below it would wait behind every software version
+            # (4 Dec 2026: the same 4 files were announced at every start and never reached)
+            again = [(job, tuple(p for p in self.profiles if (job["family"], job["variant"], p) in replace))
+                     for job in work] if replace else []
+            rounds = [[(job, profiles) for job, profiles in again if profiles]]
             for profiles in (FIRST, REST):  # first the three asked for everywhere, then the rest
                 profiles = tuple(p for p in profiles if p in self.profiles)
-                for job in work:
+                rounds.append([(job, profiles) for job in work])
+            for round_ in rounds:
+                for job, profiles in round_:
                     if self.stop_event.is_set():
                         return
                     todo = [p for p in profiles if (job["family"], job["variant"], p) not in done

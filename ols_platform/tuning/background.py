@@ -282,6 +282,14 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
                                stop=stop.is_set)
                 except Exception as exc:  # map knowledge is extra: never fails the update
                     status.say(f"Kaartkennis overgeslagen: {exc}")
+            if (round_no == 1 or new_pairs) and not stop.is_set():
+                from .derive import derive_all
+
+                status.update(phase="kaarten", current=None)
+                try:  # separate tunings out of combinations (extra examples: never fails the update)
+                    derive_all(root, progress=status.say, stop=stop.is_set)
+                except Exception as exc:
+                    status.say(f"Afleiden uit combinaties overgeslagen: {exc}")
             if round_no == 1 or new_pairs or stop.is_set():
                 publish("gestopt – wat al gescand is" if stop.is_set() else "klaar")
             else:

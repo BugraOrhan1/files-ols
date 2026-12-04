@@ -26,6 +26,7 @@ MAX_EXTRA = {"vmax": 64, "start_stop_off": 64, "launch_control": 2048, "pop_bang
 MAX_DISAGREE = 16     # bytes both versions set differently (their own checksum fields)
 BASES_TRIED = 6
 COMBINATIONS_TRIED = 4
+TRIED = "afgeleid_bekeken.txt"   # combinations that gave nothing, so a next round does not load them again
 
 
 def derived_name(part: str, combination: str, base: str) -> str:
@@ -111,6 +112,11 @@ def derive_all(root: Path, progress: Callable[[str], None] | None = None,
             "family_key": row[6] or "", "variant_key": row[7], "project_name": row[8] or ""})
     made: dict[str, int] = {}
     looked = 0
+    tried_file = root / TRIED
+    try:
+        tried = set(tried_file.read_text(encoding="utf-8").split())
+    except OSError:
+        tried = set()
     try:
         for sha, rows in by.items():
             todo = candidates(rows, is_diesel)
@@ -119,7 +125,9 @@ def derive_all(root: Path, progress: Callable[[str], None] | None = None,
             cache: dict[str, bytes] = {}
             done_parts: set[str] = set()
             for part, combo_row, bases in todo:
-                if part in done_parts:
+                # with another number of base versions the combination is looked at again
+                mark = f"{combo_row['pair_id']}:{part}:{len(bases)}"
+                if part in done_parts or mark in tried:
                     continue
                 if stop and stop():
                     return made
@@ -157,6 +165,10 @@ def derive_all(root: Path, progress: Callable[[str], None] | None = None,
                     made[part] = made.get(part, 0) + new
                     done_parts.add(part)
                     break
+                else:
+                    tried.add(mark)
+                    with tried_file.open("a", encoding="utf-8") as handle:
+                        print(mark, file=handle)
                 if looked % 500 == 0:
                     say(f"Afleiden: {looked} combinaties bekeken, {sum(made.values())} losse tunings afgeleid.")
                 if limit is not None and sum(made.values()) >= limit:
