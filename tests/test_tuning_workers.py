@@ -77,3 +77,48 @@ class ChoicePoolTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServerWithWorkersTests(unittest.TestCase):
+    """The web service starts every choice when a file is opened and takes each answer from the workers."""
+
+    def test_open_starts_every_choice_and_check_takes_it_from_the_pool(self):
+        from concurrent.futures import Future
+
+        from ols_platform.tuning.web import TuneService
+
+        class Pool:  # the real ChoicePool with its processes replaced by this process
+            def __init__(self, package):
+                self.package, self.started, self.made = package, [], []
+
+            def ready(self, package_id):
+                return True
+
+            def ahead(self, data, profile, package_id, contracts, options):
+                self.started.append((profile, options["tuned"]))
+                return Future()
+
+            def make(self, data, profile, package_id, contracts, options, fallback):
+                self.made.append(profile)
+                self.fallback_given = callable(fallback)
+                wanted = {k: v for k, v in options.items()}
+                return generate(data, profile, self.package, contracts, **wanted)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pair = make_pair(1)
+            store = PackageStore(root / "store")
+            store.install(build_package([pair, make_pair(2, scale=0.95)]))
+            package = store.load_active()
+            options = {"min_similarity": 0.7, "min_coverage": 1.0, "family_floor": {}}
+            pool = Pool(package)
+            service = TuneService(store, lambda: package, lambda hint: dict(options, hint=hint), lambda: root / "uit",
+                                  pool=pool)
+            opened = service.recognise("auto.bin", pair.original)
+            profiles = [c["profile"] for c in opened["candidates"]]
+            self.assertEqual([p for p, _tuned in pool.started], profiles)   # all of them, at once, in order
+            self.assertTrue(all(tuned is False for _p, tuned in pool.started))
+            answer = service.check(opened["token"], "stage1")
+            self.assertTrue(answer["ok"])
+            self.assertEqual(pool.made, ["stage1"])
+            self.assertTrue(pool.fallback_given)

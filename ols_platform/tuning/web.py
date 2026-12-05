@@ -162,16 +162,7 @@ class TuneService:
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
                                 "candidates": dict(found), "checked": {}}
-        if self.pool is not None:  # every choice starts now, on the other cores; /api/check then finds it made
-            from . import result_cache
-
-            contracts = self.store.contracts()
-            for profile, _label in found:
-                plain = dict(opts, on_top=True, tuned=False)
-                if result_cache.load(self.store.root, result_cache.key(data, profile, package["package_id"],
-                                                                         contracts, plain), data) is None:
-                    self.pool.ahead(data, profile, package["package_id"], contracts,
-                                    dict(plain, avoid=None, strength=None, test=True))
+        self._ahead(self.sessions[token], tuned=False, data=data)
         try:  # what the library knows of this file's hardware and software numbers, with a strict status
             from .identdb import recognise as look_up
 
@@ -182,6 +173,28 @@ class TuneService:
                 "candidates": [{"profile": p, "label": label} for p, label in found],
                 "ecu": (family or {}).get("ecu_type") or (family or {}).get("family_key") or "onbekend",
                 "notice": notice}
+
+    def _ahead(self, session: dict[str, Any], tuned: bool, skip=(), data: bytes | None = None) -> None:
+        """Start every choice of the file now, on the other cores; /api/check then finds each one made."""
+
+        package = self.package()
+        if self.pool is None or package is None or not self.pool.ready(package["package_id"]):
+            return
+        from . import result_cache
+
+        try:
+            data = session["path"].read_bytes() if data is None else data
+        except OSError:
+            return
+        contracts, options = self.store.contracts(), self.options(session["name"])
+        plain = dict(options, on_top=True, tuned=tuned)
+        for profile in session["candidates"]:
+            if profile in skip or profile in session["checked"] or profile in session.get("failed", ()):
+                continue
+            name = result_cache.key(data, profile, package["package_id"], contracts, plain)
+            if result_cache.load(self.store.root, name, data) is None:
+                self.pool.ahead(data, profile, package["package_id"], contracts,
+                                dict(plain, avoid=None, strength=None, test=True))
 
     def check(self, token: str, profile: str) -> dict[str, Any]:
         """Make one candidate tuning; the page offers it only when this works. The
@@ -199,6 +212,8 @@ class TuneService:
         if (result is not None and result.identity.get("on_top_of")) or (why and ON_TOP_TRIED in why):
             session["tuned"] = True
         if (result is not None and result.identity.get("on_top_of")) or (why and any(t in why for t in TUNE_SEEN)):
+            if not session.get("tune_seen"):
+                self._ahead(session, tuned=True, skip={profile})  # the other choices start again, as additions
             session["tune_seen"] = True  # proven: the next choices are made as additions to the tune
         if result is not None and result.evidence_level == "TEST" and session.get("tuned"):
             result, why = None, "Een TEST wordt niet op een al getuned bestand gezet."

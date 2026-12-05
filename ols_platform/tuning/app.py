@@ -892,6 +892,12 @@ class TunerApp:
             contracts, pool = store.contracts(), self.pool
 
             def make(p, tuned):
+                if tuned and not seen.get("ahead"):  # a tune was proven: the other choices start again, as additions
+                    seen["ahead"] = True
+                    for other, _label in found:
+                        if other != p:
+                            pool.ahead(data, other, package["package_id"], contracts,
+                                       dict(options, avoid=None, strength=None, test=True, on_top=True, tuned=True))
                 wanted = dict(options, avoid=None, strength=None, test=True, on_top=True, tuned=tuned)
                 return pool.make(data, p, package["package_id"], contracts, wanted,
                                  lambda: generate(data, p, package, contracts, test=True, on_top=True, tuned=tuned,
