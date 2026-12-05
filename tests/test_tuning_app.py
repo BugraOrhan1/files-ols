@@ -294,6 +294,9 @@ class ResponsiveAppTests(unittest.TestCase):
             store = PackageStore(root_dir / "store")
             pair = make_pair(1)
             store.install(build_package([pair]))
+            # the damos of this PC (D:\bnu_damos, GBs of A2L) are not part of this test
+            (store.root / "settings.json").write_text('{"damos_dirs": ["%s"]}' % (root_dir / "geen damos").as_posix(),
+                                                      encoding="utf-8")
             window = tk.Tk()
             window.withdraw()
             app = TunerApp(window, store)  # asynchronous, as in the real app
