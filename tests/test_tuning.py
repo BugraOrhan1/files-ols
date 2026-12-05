@@ -82,7 +82,7 @@ class RevisionTagTests(unittest.TestCase):
             "TUN_NJA_TYPE_A_VMAX_unchanged": "other", "Vmax Offen": "vmax", "swiftec no speed limiter": "vmax",
             "stage1pg - vmax - not sure if ok for automatic": "stage1+vmax",
             # pops named but absent: left out when said alone, not learned when said next to pops
-            "Stage 2 ohne Pops": "stage2", "Stage 2 OPF OFF 98oct zonder pops": "stage2+dpf_off",
+            "Stage 2 ohne Pops": "stage2", "Stage 2 OPF OFF 98oct zonder pops": "stage2+gpf_off",
             "pop_and_bang - no pops": "other", "Stage_1 Pop_and_Bang other tuner does not pop": "other",
             "pop_and_bangs_flames_on_rpm_limit": "other", "Pop & Bang hard": "pop_bang",
         }
@@ -585,7 +585,7 @@ class ScaleBehaviourTests(unittest.TestCase):
 
 
 class AllProfilesRealSampleTests(unittest.TestCase):
-    """Every WinOLS version export in the repository is reproduced exactly."""
+    """Supported exports reproduce; unverified OFF functions fail closed."""
 
     def test_every_exported_version_is_reproduced(self):
         from ols_platform.tuning.ols_native import NativeOlsReader
@@ -619,7 +619,13 @@ class AllProfilesRealSampleTests(unittest.TestCase):
                     continue
                 profile = classify_profile(other.group(2).replace("Km-h", "Km/h"))
                 self.assertIn(profile, profiles, tuned.name)
-                self.assertEqual(generate(data, profile, package).output, tuned.read_bytes(), tuned.name)
+                from ols_platform.tuning.support import unsupported_reason
+                if unsupported_reason(profile):
+                    with self.assertRaises(GenerationRejected) as refused:
+                        generate(data, profile, package)
+                    self.assertEqual(refused.exception.code, "unsupported_function")
+                else:
+                    self.assertEqual(generate(data, profile, package).output, tuned.read_bytes(), tuned.name)
                 checked += 1
         return checked
 

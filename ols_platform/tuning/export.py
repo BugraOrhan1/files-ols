@@ -131,6 +131,21 @@ def export_result(result: GenerationResult, original_path: Path, output_dir: Pat
                   output_name: str, package: dict[str, Any]) -> tuple[Path, Path]:
     """Write ``output_name`` atomically; never overwrite; leave no partial file."""
 
+    from .support import unsupported_reason
+
+    reason = unsupported_reason(result.profile)
+    if reason:
+        from .support import verify_reference_export
+        from .generate import GenerationRejected
+        if getattr(result, "evidence_level", None) != "EXACT_OFF_REFERENCE":
+            raise ExportBlocked("unsupported_function", reason)
+        try:
+            verify_reference_export(result, original_path.read_bytes(), package)
+        except GenerationRejected as exc:
+            raise ExportBlocked(exc.code, exc.message) from exc
+    if Path(output_name).name != output_name or not output_name or output_name in (".", ".."):
+        raise ExportBlocked("invalid_name", "Kies een bestandsnaam zonder mappad.")
+
     if not result.integrity.get("ready_for_use"):
         raise ExportBlocked(
             "integrity_unknown",

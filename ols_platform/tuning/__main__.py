@@ -79,6 +79,15 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--min-similarity", type=float, default=70.0, help="Minimale gelijkenis bij overzetten (%%).")
     gen.add_argument("--min-coverage", type=float, default=100.0, help="Minimaal overgezet deel (%%).")
 
+    restore = sub.add_parser("restore-original", help="Origineel herstellen: exacte ingelezen toestand, geen fabrieksclaim.")
+    restore.add_argument("archive", type=Path)
+    restore.add_argument("--input-sha256", required=True, help="SHA-256 van de bedoelde ingelezen toestand.")
+    restore.add_argument("--output", type=Path, required=True)
+
+    support = sub.add_parser("off-support", help="Controleer OFF-beschikbaarheid voor dit exacte bestand; geen BIN-export.")
+    support.add_argument("original", type=Path)
+    support.add_argument("--package", type=Path)
+
     upd = sub.add_parser("update-library", help="Bibliotheek bijwerken met de mappen uit de app-instellingen "
                          "(zo start de app het achtergrondproces).")
     upd.add_argument("--workers", type=int)
@@ -150,6 +159,34 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     store = _store(args)
+    if args.command == "off-support":
+        import hashlib
+        from .support import OFF_PROFILES, availability
+        package = read_package(args.package) if args.package else store.load_active()
+        data = args.original.read_bytes()
+        rows = []
+        for profile in OFF_PROFILES:
+            try:
+                result = generate(data, profile, package, store.contracts())
+                rows.append(availability(profile, result))
+            except GenerationRejected as exc:
+                rows.append(dict(availability(profile, reason=exc.message), code=exc.code))
+        print(json.dumps({"input_sha256": hashlib.sha256(data).hexdigest(),
+                          "package_id": package["package_id"] if package else None,
+                          "functions": rows}, indent=2, ensure_ascii=False))
+        return 0
+    if args.command == "restore-original":
+        from .originals import restore
+
+        receipt = {"path": str(args.archive), "manifest_sha256": args.archive.stem,
+                   "input_sha256": args.input_sha256}
+        try:
+            restore(receipt, args.input_sha256, args.output)
+        except (OSError, ValueError, KeyError) as exc:
+            print(f"Herstel geblokkeerd: {exc}")
+            return 3
+        print("Ingelezen toestand hersteld; niet automatisch fabriekssoftware of voertuigcompatibel.")
+        return 0
     if args.command == "train":
         library = Library(store)
         try:
@@ -173,7 +210,11 @@ def main(argv: list[str] | None = None) -> int:
         if package is None:
             print("Geen actief modelpakket. Koppel een pakket aan of werk de bibliotheek bij.")
             return 2
+        from .originals import intake
+
         data = args.original.read_bytes()
+        args.original, receipt = intake(store.root, data, args.original.name)
+        print(json.dumps({"intake_archive": receipt}))
         try:
             result = generate(data, args.profile, package, store.contracts(), hint=args.original.name,
                               min_similarity=args.min_similarity / 100, min_coverage=args.min_coverage / 100)
@@ -190,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print(json.dumps(summary, indent=2, ensure_ascii=False))
             return 0
-        name = args.name or f"{args.original.stem}_stage1_{result.output_sha256[:8]}.bin"
+        name = args.name or f"{args.original.stem}_{args.profile.partition('@')[0]}_{result.output_sha256[:8]}.bin"
         try:
             out, report = export_result(result, args.original, args.output_dir, name, package)
         except ExportBlocked as exc:

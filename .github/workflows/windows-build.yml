@@ -121,12 +121,13 @@ jobs:
           $vw = (Get-FileHash (Join-Path $out "vw-stage1.bin") -Algorithm SHA256).Hash
           $vwref = (Get-FileHash "ols files geextracteert\WinOLS (VW Golf (Stage 1) - SCG0051000000)" -Algorithm SHA256).Hash
           if ($vw -ne $vwref) { throw "EXE VW output differs from WinOLS Stage 1 export" }
-          # Other tuning types: Peugeot EGR OFF and Audi Stage 2 + Vmax.
+          # A CS- OFF reference must remain blocked even with a flash-tool contract.
           if ((Run @("contract", "`"Siemens/Continental PO30052000000|2097152`"", "--flash-tool-corrects", "--evidence", "`"CI-test, geen voertuigvalidatie`"")) -ne 0) { throw "contract failed" }
           if ((Run @("contract", "EDC17CP44|4194304", "--flash-tool-corrects", "--evidence", "`"CI-test, geen voertuigvalidatie`"")) -ne 0) { throw "contract failed" }
-          foreach ($case in @(
-              @("WinOLS (Peugeot 307 (Original) - PO30052000000).bin", "egr_off", "WinOLS (Peugeot 307 (EGR OFF) - PO30052000000).bin"),
-              @("WinOLS (Audi A8 (Original) - 522813).DTF", "stage2+vmax", "WinOLS (Audi A8 (stage 2 = Vmax 300Km-H) - 522813).DTF"))) {
+          $code = Run @("generate", "`"ols files geextracteert\WinOLS (Peugeot 307 (Original) - PO30052000000).bin`"", "--profile", "egr_off", "--output-dir", "`"$out`"", "--name", "blocked-egr.bin")
+          if ($code -ne 3) { throw "CS- EGR reference was not rejected ($code)" }
+          if (Test-Path (Join-Path $out "blocked-egr.bin")) { throw "CS- reference left a BIN" }
+          foreach ($case in ,@("WinOLS (Audi A8 (Original) - 522813).DTF", "stage2+vmax", "WinOLS (Audi A8 (stage 2 = Vmax 300Km-H) - 522813).DTF")) {
             $name = "$($case[1]).bin"
             if ((Run @("generate", "`"ols files geextracteert\$($case[0])`"", "--profile", $case[1], "--output-dir", "`"$out`"", "--name", $name)) -ne 0) { throw "generate $($case[1]) failed" }
             $a = (Get-FileHash (Join-Path $out $name) -Algorithm SHA256).Hash

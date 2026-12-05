@@ -1,5 +1,10 @@
 # WinOLS project indexer
 
+Current ECU tuning changes: see [OFF support and restoration review, 6 December 2026](reports/PROJECT_OFF_REVIEW_2026-12-06.md).
+The historical indexer description below concerns `ols_platform.cli`; the separate
+`ols_platform.tuning` application now includes exact OFF-reference reproduction and
+file-specific availability checks. It does not provide universal OFF generation for unknown software.
+
 This is a new, local-first application in this workspace. The first release
 provides a Python CLI and local dashboard, a SQLite project index, a
 parser adapter for a separately installed/cloned `py-ols`, and a read-only

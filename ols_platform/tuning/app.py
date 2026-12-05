@@ -46,6 +46,7 @@ COLORS = {  # background, text, strip
 }
 
 EVIDENCE_LABELS = {
+    "EXACT_OFF_REFERENCE": "Exacte OFF-versie uit uw bibliotheek (werking volgens bron, niet onafhankelijk gevalideerd)",
     "KNOWN_PAIR": "Bekend origineel – exact de tuning uit uw database",
     "MULTI_PROJECT": "Geleerde tuning (meerdere projecten van deze software)",
     "REPRODUCTION_ONLY": "Geleerde tuning (slechts één project van deze software – extra controle aanbevolen)",
@@ -476,6 +477,7 @@ class TunerApp:
                                         values=[], width=40, font=(FONT, 10))
         self.profile_box.pack(side="left")
         self.profile_box.bind("<<ComboboxSelected>>", lambda _e: self._profile_chosen())
+        ttk.Button(body, text="Emissiefuncties...", command=self.show_off_support).pack(side="left", padx=8)
         # pop & bang: elke klik op Harder/Zachter een stapje harder of zachter dan de echte tune
         # (alleen de kaarten; schakelaars en losse waarden blijven gelijk)
         self.pop_level = 0
@@ -498,6 +500,7 @@ class TunerApp:
         self.make_button = ttk.Button(body, text="Maak getunde BIN", style="Primary.TButton",
                                       command=self.make_bin, state="disabled")
         self.make_button.pack(side="left")
+        ttk.Button(body, text="Origineel herstellen", command=self.restore_original).pack(side="left", padx=8)
         ttk.Button(body, text="Open uitvoermap", command=self.open_output).pack(side="left", padx=(12, 0))
         self.report_button = ttk.Button(body, text="Open rapport", command=self.open_report, state="disabled")
         self.report_button.pack(side="left", padx=(8, 0))
@@ -678,6 +681,11 @@ class TunerApp:
         self.harder_button.configure(state="disabled" if factor >= POP_MAX else "normal")
         return None if factor == 1 else factor
 
+    def show_off_support(self) -> None:
+        from tkinter import messagebox
+        messagebox.showinfo("Emissiefuncties voor dit bestand", getattr(self, "_off_support_text",
+                            "Open eerst een bestand en wacht tot de controle klaar is."), parent=self.root)
+
     def _profile_chosen(self) -> None:
         self.pop_level = 0  # another tuning starts at the real tune again
         self.check_original()
@@ -767,6 +775,15 @@ class TunerApp:
             self.set_original(Path(path))
 
     def set_original(self, path: Path) -> None:
+        from .originals import intake
+
+        try:
+            path, receipt = intake(self.store.root, path.read_bytes(), path.name)
+        except (OSError, ValueError) as exc:
+            self.message.show("error", "Archivering mislukt", str(exc))
+            return
+        self.intake_receipt = receipt
+        self._off_support_text = "Controle wordt uitgevoerd voor het nieuw ingelezen bestand."
         self.original = path
         self.pop_level = 0
         size = path.stat().st_size
@@ -927,6 +944,14 @@ class TunerApp:
                 self._show_error(error, "Herkenning")
                 return
             family, variant, profiles, checked = result
+            from .support import availability, OFF_PROFILES
+            made_off = {p: r for p, _label, r in checked["ok"] if p in OFF_PROFILES}
+            refused_off = dict(checked["no"])
+            from .ols_versions import profile_label
+            self._off_support_text = "\n\n".join(
+                item["label"] + ": " + item["reason"] for item in
+                (availability(p, made_off.get(p), refused_off.get(label) or refused_off.get(profile_label(p)))
+                 for p, label in OFF_PROFILES.items()))
             previous = self._profile_key()
             self.log.info("Herkend: familie %s, variant %s; te maken: %s; niet te maken: %d",
                           family["family_key"] if family else "-",
@@ -1099,6 +1124,26 @@ class TunerApp:
                 f"Gebaseerd op {report['voorbeelden_gevonden']} voorbeelden. Opgeslagen: {report['csv']}")
 
         self._run("Kaartvoorstel wordt gemaakt…", work, done)
+
+    def restore_original(self) -> None:
+        from tkinter import filedialog
+        from .originals import restore
+
+        receipt = getattr(self, "intake_receipt", None)
+        if receipt is None:
+            self.message.show("info", "Geen ingelezen bestand", "Open eerst een bestand.")
+            return
+        chosen = filedialog.asksaveasfilename(title="Origineel herstellen: ingelezen toestand",
+                                             initialfile="ingelezen_hersteld.bin", confirmoverwrite=False)
+        if not chosen:
+            return
+        try:
+            restore(receipt, receipt["input_sha256"], Path(chosen))
+        except (OSError, ValueError) as exc:
+            self.message.show("error", "Herstel geblokkeerd", str(exc))
+            return
+        self.message.show("success", "Ingelezen toestand hersteld",
+                          "SHA-256 gecontroleerd. Niet automatisch fabriekssoftware; voertuigcompatibiliteit niet bewezen.")
 
     def make_bin(self, ask_path: bool = True) -> Path | None:
         if self.result is None or self.original is None:
@@ -2198,7 +2243,7 @@ def main(argv: list[str] | None = None) -> int:
         result = run()
         print(json.dumps(result, indent=2))
         return 0 if result["passed"] else 1
-    if argv and argv[0] in ("train", "generate", "packages", "rollback", "install-package",
+    if argv and argv[0] in ("train", "generate", "restore-original", "off-support", "packages", "rollback", "install-package",
                             "export-package", "contract", "update-library", "practice", "explain", "review",
                             "relations", "fingerprint-index", "evaluate-matching", "--store"):
         from .__main__ import main as cli_main

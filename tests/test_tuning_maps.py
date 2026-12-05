@@ -92,7 +92,7 @@ class MapKnowledgeTests(unittest.TestCase):
         self.assertFalse(change["to_max"])
 
     def test_emission_profiles_never_use_map_knowledge(self):
-        for profile in ("egr_off", "stage1+cat_off+vmax", "stage1+dpf_off", "adblue_off"):
+        for profile in ("egr_off", "stage1+cat_off+vmax", "stage1+dpf_off", "adblue_off", "gpf_off", "lambda_off"):
             self.assertFalse(uses_map_knowledge(profile), profile)
         self.assertTrue(uses_map_knowledge("stage1+pop_bang+vmax"))
 

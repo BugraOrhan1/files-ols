@@ -77,6 +77,11 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str],
     if any(p == "pop_bang" for p, _label in out):  # Burble: the pops at -15°, right after them
         at = next(i for i, (p, _label) in enumerate(out) if p == "pop_bang") + 1
         out.insert(at, ("burble", BURBLE_LABEL))
+    from .support import OFF_PROFILES
+
+    present = {p for p, _ in out}
+    if not is_gearbox(family_key):
+        out += [(p, label) for p, label in OFF_PROFILES.items() if p not in present]
     out = [(p, label) for p, label in out if offered(p) and not pops_on_diesel(p, family_key)]
     if is_gearbox(family_key):  # a gearbox has no pops, Vmax or E85 of its own; its choices say what they tune
         out = [(p, label if label.startswith("Versnellingsbak") else GEARBOX_PREFIX + label) for p, label in out
@@ -196,7 +201,6 @@ def try_choice(make: Callable[[str], Any], profile: str) -> tuple[Any, str | Non
     """(result, None) when the tune can be made, else (None, why not)."""
 
     from .generate import GenerationRejected
-
     try:
         return make(profile), None
     except GenerationRejected as exc:
@@ -299,6 +303,8 @@ def match_info(result) -> tuple[int | None, str]:
 
 def _match_info(result) -> tuple[int | None, str]:
     level = getattr(result, "evidence_level", "")
+    if level == "EXACT_OFF_REFERENCE":
+        return 100, "in- en uitvoer byte-identiek aan het OFF-bronpaar; werking niet onafhankelijk gevalideerd"
     identity = getattr(result, "identity", None) or {}
     notes = getattr(result, "notes", None) or []
     if level in ("EXACT", "KNOWN_PAIR"):

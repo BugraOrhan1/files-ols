@@ -449,6 +449,9 @@ def prepare_variant(pairs_by_profile: dict[str, list[TrainingPair]],
                 "tuned_sha256": p.record.get("tuned_sha256"),
                 "tuned_version_name": p.record.get("tuned_version_name", ""),
                 "edits": known_pair_edits(p),
+                "reference": {k: p.record.get(k, "unknown") for k in (
+                    "project_sha256", "checksum_state", "checksum_note", "ecu_type", "hw_number",
+                    "sw_number", "sw_version", "fuel_type", "read_form", "memory_layout", "evidence")},
             }
             for p in known
         ]

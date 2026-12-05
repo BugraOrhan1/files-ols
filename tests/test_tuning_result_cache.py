@@ -36,6 +36,10 @@ class ResultCacheTests(unittest.TestCase):
             refused = C.load(Path(tmp), "r", data)
             self.assertIsInstance(refused, GenerationRejected)
             self.assertEqual((refused.code, refused.message), ("no_similar_original", "Geen voorbeeld."))
+            result.profile = "stage1+egr_off"
+            C.save(Path(tmp), "legacy-off", data, result)
+            refused = C.load(Path(tmp), "legacy-off", data)
+            self.assertIsNone(refused)  # forces fresh validation against the active package
 
 
 if __name__ == "__main__":

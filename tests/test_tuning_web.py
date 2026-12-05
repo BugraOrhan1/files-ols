@@ -52,6 +52,24 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(len(self.addresses), 1)
         self.assertTrue(self.base.startswith("http://127.0.0.1:"))
 
+    def test_restore_download_and_unsupported_off(self):
+        opened = self.post("/api/open", self.pair.original, {"X-File-Name": "read.bin"})
+        token = opened["token"]
+        checked = self.post("/api/check", json.dumps({"token": token, "profile": "gpf_off"}).encode())
+        self.assertFalse(checked["ok"])
+        self.assertIn("Niet ondersteund", checked["reason"])
+        url = f"{self.base}/api/restore?token={token}"
+        for _ in range(2):
+            with urllib.request.urlopen(url, timeout=30) as response:
+                self.assertEqual(response.read(), self.pair.original)
+        self.assertEqual(len(list(self.out.glob("ingelezen_hersteld_*.bin"))), 2)
+        archive = next((self.store.root / "originals").glob("*.json"))
+        archive.write_bytes(b"corrupt")
+        with self.assertRaises(urllib.error.HTTPError) as refused:
+            urllib.request.urlopen(url, timeout=30)
+        self.assertEqual(refused.exception.code, 400)
+        self.assertEqual(len(list(self.out.glob("ingelezen_hersteld_*.bin"))), 2)
+
     def test_open_tune_and_download(self):
         with urllib.request.urlopen(self.base + "/", timeout=10) as response:
             self.assertIn("OLS Tuner", response.read().decode())

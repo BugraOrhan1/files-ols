@@ -119,7 +119,7 @@ class GenerateTests(unittest.TestCase):
         for profile, error in (("dpf_off", refused), ("pop_bang", g.GenerationRejected("already_tuned", "al"))):
             with self.assertRaises(g.GenerationRejected) as ctx:
                 _out, calls = self.run_generate([error, result(TUNED)], profile=profile, test=True)
-            self.assertEqual(ctx.exception.code, error.code)
+            self.assertEqual(ctx.exception.code, "unsupported_function" if profile == "dpf_off" else error.code)
 
     def test_contradicted_test_is_refused(self):
         refused = g.GenerationRejected("no_similar_original", "geen voorbeeld")

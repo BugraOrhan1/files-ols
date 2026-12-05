@@ -139,7 +139,9 @@ class ChoicePool:
               options: dict[str, Any]) -> Future | None:
         """Start making this choice; None when the workers are not ready (the caller then makes it itself)."""
 
-        if not self.ready(package_id):
+        from .support import unsupported_reason
+        # OFF must re-read its linked DAMOS and reference; do not reuse a completed future.
+        if unsupported_reason(profile) or not self.ready(package_id):
             return None
         key = self._key(data, profile, package_id, contracts, options)
         with self.lock:

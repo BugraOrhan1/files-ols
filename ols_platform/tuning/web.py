@@ -138,11 +138,9 @@ class TuneService:
         if package is None:
             raise LookupError("De bibliotheek is op de server-pc nog niet geladen.")
         safe = "".join(ch if ch.isalnum() or ch in " ._-()" else "_" for ch in Path(name).name)[:120] or "origineel.bin"
-        sha = hashlib.sha256(data).hexdigest()
-        self.uploads.mkdir(parents=True, exist_ok=True)
-        path = self.uploads / f"{sha[:16]}_{safe}"
-        if not path.exists():
-            path.write_bytes(data)
+        from .originals import intake
+
+        path, receipt = intake(self.store.root, data, safe)
         opts = self.options(safe)
         notice = None
         with self.lock:
@@ -161,7 +159,7 @@ class TuneService:
                            " ".join(str((family or {}).get(k) or "") for k in ("family_key", "ecu_type")))
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
-                                "candidates": dict(found), "checked": {}}
+                                "candidates": dict(found), "checked": {}, "intake_receipt": receipt}
         self._ahead(self.sessions[token], tuned=False, data=data)
         try:  # what the library knows of this file's hardware and software numbers, with a strict status
             from .identdb import recognise as look_up
@@ -200,6 +198,8 @@ class TuneService:
         """Make one candidate tuning; the page offers it only when this works. The
         made tune is kept, so choosing it afterwards is instant."""
 
+        from .support import availability
+
         session = self._session(token)
         label = session["candidates"].get(profile)
         if label is None:
@@ -234,13 +234,13 @@ class TuneService:
                 session["tuned"] = True
             why = why.removeprefix("EDITED:")
             return {"ok": False, "profile": profile, "label": label, "reason": short_reason(why), "text": why,
-                    "edited": edited, "tuned_note": tuned_note(session.get("reasons", []), session.get("tune_seen"))}
+                    "edited": edited, "off_support": availability(profile, reason=why), "tuned_note": tuned_note(session.get("reasons", []), session.get("tune_seen"))}
         session["checked"][profile] = result
         percent, proof = match_info(result)
         on_top = bool(result.identity.get("on_top_of"))
         return {"ok": True, "profile": profile, "label": label_of(label, result) + (" (erbij)" if on_top else ""),
                 "evidence": result.evidence_level, "match": percent, "match_text": match_text(result), "proof": proof,
-                "on_top": on_top,
+                "on_top": on_top, "off_support": availability(profile, result),
                 "tuned_note": tuned_note(session.get("reasons", []), on_top or bool(session.get("tune_seen")))}
 
     def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
@@ -260,7 +260,8 @@ class TuneService:
         contracts, options = self.store.contracts(), self.options(session["name"])
         tuned = bool(session.get("tune_seen"))
         name = None
-        if avoid is None and factor == 1:  # the plain choice of a file: the same answer when opened again
+        from .support import unsupported_reason
+        if avoid is None and factor == 1 and not unsupported_reason(profile):  # the plain choice of a file: the same answer when opened again
             name = result_cache.key(data, profile, package["package_id"], contracts,
                                     dict(options, on_top=True, tuned=tuned))
             hit = result_cache.load(self.store.root, name, data)
@@ -450,6 +451,15 @@ class TuneService:
             raise LookupError("Het rapport van deze BIN is niet gevonden in de uitvoermap.")
         return path.name, path.read_bytes()
 
+    def restore_original(self, token: str) -> tuple[str, bytes]:
+        from .originals import restore
+
+        session = self._session(token)
+        receipt = session["intake_receipt"]
+        target = self.output_dir() / ("ingelezen_hersteld_" + secrets.token_hex(8) + ".bin")
+        restore(receipt, receipt["input_sha256"], target)
+        return target.name, target.read_bytes()
+
     def make_bin(self, token: str) -> tuple[str, bytes]:
         from .export import export_result
 
@@ -512,12 +522,14 @@ class _Handler(BaseHTTPRequestHandler):
         if url.path == "/api/kantenklaar":
             self._json(self.service.ready_made.state())
             return
-        if url.path in ("/api/bin", "/api/report", "/api/proposal"):
+        if url.path in ("/api/bin", "/api/report", "/api/proposal", "/api/restore"):
             query = parse_qs(url.query)
             token = query.get("token", [""])[0]
             try:
                 if url.path == "/api/bin":
                     name, data = self.service.make_bin(token)
+                elif url.path == "/api/restore":
+                    name, data = self.service.restore_original(token)
                 elif url.path == "/api/report":
                     name, data = self.service.report(token)
                 else:
@@ -650,10 +662,14 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <div id="checking" class="muted" style="margin-top:6px"></div>
 <div id="known" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:14px"></div>
 <div id="tuned" style="display:none;margin-top:8px;padding:8px 10px;border:2px solid #b45309;border-radius:6px;background:#fff7ed;color:#7c2d12;font-weight:600"></div>
+<details><summary>Emissiefuncties voor dit ingelezen bestand</summary>
+<p>Beschikbaarheid geldt voor deze bytes. Voertuiguitrusting en OFF-werking zijn niet onafhankelijk gevalideerd.</p>
+<ul id="off-support"></ul></details>
 <div class="muted" style="margin-top:6px">Alleen tunings die voor dit bestand echt gemaakt zijn, staan in de lijst. Met (TEST) erachter: niet bewezen voor dit bestand, eerst op de auto testen.</div></div>
 <div class="card"><h2>3 · Getunde BIN</h2><div class="row"><button id="make" class="primary" disabled>Maak getunde BIN</button>
 <button id="checksum" hidden>Checksum vastleggen…</button>
 <button id="newversion" disabled title="Werkt de tune niet op de auto: een andere echte tune uit de bibliotheek">Nieuwe versie</button>
+<button id="restore" disabled>Origineel herstellen</button>
 <button id="report" disabled>Rapport</button></div></div>
 <div class="card"><h2>Extra</h2><div class="row">
 <label><button id="verifybtn" type="button">Checksum controleren…</button><input type="file" id="verifyfile" hidden accept=".bin,.ori,.BIN,.ORI"></label>
@@ -667,7 +683,7 @@ function show(kind,title,text){const m=$("msg");m.className=kind;m.style.display
  const b=document.createElement("b");b.textContent=title;m.appendChild(b);m.appendChild(document.createTextNode(text||""));}
 async function call(url,opts){const r=await fetch(url,opts);const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
 function setBusy(b){busy=b;$("profile").disabled=b||!token||!$("profile").options.length;$("softer").disabled=b;$("harder").disabled=b;
- $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
+ $("restore").disabled=b||!token;$("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
  if(b){$("make").disabled=true;$("newversion").disabled=true;}}
 let ready=false, question=null;
 async function download(url,okTitle,okText){const r=await fetch(url);
@@ -696,6 +712,7 @@ function showKnown(k){const box=$("known");if(!k){box.style.display="none";retur
  box.style.display="block";}
 async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.length;let first=true,edited=null;
  $("tuned").style.display="none";
+ $("off-support").replaceChildren();
  show("info","Beschikbare tunings worden gezocht…","Alleen tunings die voor dit bestand echt gemaakt kunnen worden, komen in de lijst.");
  for(let i=0;i<n;i++){const c=j.candidates[i];if(run!==openRun)return;
   $("checking").textContent=`Bezig met zoeken: ${i+1} van ${n}…`;
@@ -704,6 +721,8 @@ async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.len
   if(!a.ok&&a.edited&&!edited)edited=a.text;
   if(a.tuned_note){$("tuned").textContent="LET OP: dit bestand is al getuned. "+a.tuned_note;$("tuned").style.display="block";}
   if(run!==openRun)return;
+  if(a.off_support&&!c.profile.includes("@")){const row=document.createElement("li");
+   row.textContent=a.off_support.label+": "+a.off_support.reason;$("off-support").appendChild(row);}
   if(a.ok){const o=document.createElement("option");o.value=a.profile;o.textContent=a.label+(a.match_text?` – ${a.match_text}`:"");o.title=a.proof||"";s.appendChild(o);
    if(first){first=false;s.value=a.profile;s.disabled=busy;await tune();}else if(!busy)s.disabled=false;}}
  $("checking").textContent=first?"":`${s.options.length} tuning(s) beschikbaar voor dit bestand.`;
@@ -732,6 +751,8 @@ $("make").onclick=async()=>{setBusy(true);
   $("report").disabled=false;}
  catch(e){show("error","Niet opgeslagen",e.message);}
  setBusy(false);$("make").disabled=false;$("newversion").disabled=false;};
+$("restore").onclick=async()=>{try{await download("/api/restore?token="+encodeURIComponent(token),"Ingelezen toestand hersteld: ","SHA-256 gecontroleerd. Niet automatisch fabriekssoftware; voertuigcompatibiliteit niet bewezen.");}
+ catch(e){show("error","Herstel geblokkeerd: ",e.message);}};
 $("report").onclick=async()=>{try{await download("/api/report?token="+encodeURIComponent(token),"Rapport gedownload: ","");}
  catch(e){show("error","Geen rapport",e.message);}};
 $("checksum").onclick=async()=>{if(!token||!question)return;if(!confirm(question))return;setBusy(true);

@@ -89,6 +89,10 @@ def load(root: Path, name: str, data: bytes):
     if stored.get("kind") == "rejected":
         return GenerationRejected(stored["code"], stored["message"])
     fields = stored["result"]
+    from .support import unsupported_reason
+    reason = unsupported_reason(fields["profile"])
+    if reason:
+        return None  # OFF references are revalidated against the package, never trusted from cache.
     output = _apply(data, stored["diff"])
     if hashlib.sha256(output).hexdigest() != fields["output_sha256"]:
         return None

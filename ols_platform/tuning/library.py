@@ -342,6 +342,8 @@ def extract_pairs(path: Path, reader: Any, project_sha: str, export_hashes: set[
                 "hw_number": meta.get("hw_number", ""),
                 "hw_code": meta.get("hw_code", ""),
                 "sw_number": meta.get("sw_number", ""),
+                "sw_version": meta.get("sw_version", ""),
+                "fuel_type": meta.get("fuel_type", ""),
                 "vehicle": " ".join(x for x in (meta.get("make", ""), meta.get("model", ""),
                                                 meta.get("engine", "")) if x),
                 "evidence": evidence,
@@ -919,7 +921,7 @@ class Library:
             profiles_of = {p: sorted(ids) for p, ids in groups[key].items()}
             digest = hashlib.sha256(json.dumps(
                 {"p": profiles_of, "z": sorted(zones.get(key, []))[:MAX_LEARNING_PAIRS], "s": cfg,
-                 "v": SOFTWARE_VERSION, "f": 7, "k": key[0]}, sort_keys=True).encode()).hexdigest()[:32]
+                 "v": SOFTWARE_VERSION, "f": 8, "k": key[0]}, sort_keys=True).encode()).hexdigest()[:32]
             return cache_dir / f"{digest}.json.gz"
 
         def task_of(key: tuple[str, str]) -> dict[str, Any]:

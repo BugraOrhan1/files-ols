@@ -35,7 +35,8 @@ def known_versions(data: bytes, package: Any) -> list[dict[str, Any]]:
     for entry in _index(package).get(sha, []):
         blob = package.load_variant(entry["variant_id"])
         for profile, pairs in blob["known_pairs"].items():
-            if not eligible_profile(profile):
+            from .support import REFERENCE_PROFILES
+            if not eligible_profile(profile) and profile not in REFERENCE_PROFILES:
                 continue
             for pair in pairs:
                 if pair.get("original_sha256") != sha or not pair["edits"]:

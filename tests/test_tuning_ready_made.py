@@ -47,6 +47,12 @@ def library(root: Path, rows):
 
 
 class ReadyMadeTests(unittest.TestCase):
+    def setUp(self):
+        # Exercise generation independently of the developer machine's disk size.
+        disk = mock.patch.object(R.shutil, "disk_usage", return_value=type("Disk", (), {"free": 1024 * 2**30})())
+        disk.start()
+        self.addCleanup(disk.stop)
+
     def test_builds_proven_tunes_skips_diesel_pops_and_tuned_files_and_resumes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

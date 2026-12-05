@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from ols_platform.tuning import choices as C  # noqa: E402
+from ols_platform.tuning.support import OFF_PROFILES
 from ols_platform.tuning.generate import GenerationRejected  # noqa: E402
 
 
@@ -62,7 +63,7 @@ class ChoicesTests(unittest.TestCase):
     def test_order_and_no_pops_with_vmax(self):
         found = C.candidates(["pop_bang+vmax", "stage2", "stage1+vmax", "stage1", "stage1+pop_bang+vmax"], [],
                              ["pop_bang", "vmax"])
-        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "stage2+vmax", "pop_bang", "burble", "vmax",
+        self.assertEqual([p for p, _label in found if p not in OFF_PROFILES], ["stage1", "stage2", "stage1+vmax", "stage2+vmax", "pop_bang", "burble", "vmax",
                                                      "stage1+pop_bang", "stage2+pop_bang"])  # combinations last
         self.assertTrue(C.offered("stage2+vmax"))
         self.assertFalse(C.offered("pop_bang+vmax@12"))

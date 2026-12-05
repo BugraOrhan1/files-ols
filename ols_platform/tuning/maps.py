@@ -32,7 +32,7 @@ MAX_HITS = 64               # occurrences of one axis that are checked
 MAPS_DIR = "maps"
 # Map knowledge is never learned from, summarised for or applied to tunes that
 # disable emission systems.
-EMISSION_PARTS = frozenset({"egr_off", "dpf_off", "adblue_off", "cat_off", "evap_off"})
+EMISSION_PARTS = frozenset({"egr_off", "dpf_off", "adblue_off", "cat_off", "gpf_off", "lambda_off", "evap_off"})
 
 
 def uses_map_knowledge(profile: str) -> bool:

@@ -116,9 +116,11 @@ def _parse_old_revision_tag(head: bytes) -> RevisionTag | None:
 COMPONENTS: list[tuple[str, str, re.Pattern]] = [
     (key, label, re.compile(pattern, re.IGNORECASE)) for key, label, pattern in (
         ("egr_off", "EGR OFF", r"\b(egr|agr)\b|egr[ _-]?off"),
-        ("dpf_off", "DPF OFF", r"\b(dpf|fap|opf|gpf)\b|partikel"),
-        ("adblue_off", "AdBlue OFF", r"adblue|\bscr\b|\bnox\b"),
-        ("cat_off", "Lambda/KAT OFF", r"lambda|\bo2\b|\bcat\b|\bkat\b|decat|catalyst|katalysator|kat ?off|cat ?off"),
+        ("dpf_off", "DPF OFF", r"\b(dpf|fap)\b"),
+        ("adblue_off", "AdBlue/SCR OFF", r"adblue|\bscr\b"),
+        ("gpf_off", "OPF/GPF OFF", r"\b(opf|gpf)\b"),
+        ("lambda_off", "Lambda OFF", r"lambda|\bo2\b"),
+        ("cat_off", "KAT OFF", r"\bcat\b|\bkat\b|decat|catalyst|katalysator|kat ?off|cat ?off"),
         ("dtc_off", "DTC OFF", r"\bdtc"),
         ("pop_bang", "Pop & Bang", r"pop|bang|burble|crackle|\bp ?& ?b\b|\bpnb\b"),
         # Not 'limiter' alone: rev, torque, smoke and boost limiters were learned as Vmax (389 library tunes,
@@ -151,7 +153,9 @@ _BAD = re.compile(r"\bbad ?files?\b|\blimp\b|limp ?mode|notlauf|(gives|has|with|
 # Emission systems or fault codes in spellings the components do not cover
 # ('dpfoff', 'Lamda', 'P0420'). Such a version is no plain stage, and it is
 # not added to the emission profiles either: it is simply not learned.
-_HIDDEN_OF = (("egr_off", r"\b(no ?)?(egr|agr)(?!ee)"), ("dpf_off", r"dpf|\b(no ?)?(fap|opf|gpf|rpf)(?=off|\d)|particul"),
+_HIDDEN_OF = (("egr_off", r"\b(no ?)?(egr|agr)(?!ee)"), ("dpf_off", r"dpf|\b(no ?)?(fap|rpf)(?=off|\d)|particul"),
+              ("gpf_off", r"\b(opf|gpf)(?=off|\d)"),
+              ("ambiguous_emissions", r"\bnox\b|partikel"),
               ("cat_off", r"lamda|\bcats\b|\bkats\b|vorkat|racecat|catal[sy]"),
               ("dtc_off", r"dtcoff|\bp[0-3][0-9a-f]{3}(?![0-9a-f])"),
               # a changed rev limiter ('stage 1 + RPM Limiter', 'Soft Limiter Off', 'Stage 1 inc Popcorn Limiter')

@@ -930,6 +930,14 @@ def generate(data: bytes, profile_name: str, package, contracts: dict | None = N
     """:func:`_generate_checked`; with ``on_top`` a file that is already tuned gets the tuning added to the
     tune it holds where that is safe (see :mod:`.on_top`)."""
 
+    from .support import unsupported_reason
+
+    reason = unsupported_reason(profile_name)
+    if reason:
+        from .support import generate_reference
+        return generate_reference(data, profile_name, package, contracts,
+                                  avoid=options.get("avoid"), strength=options.get("strength"))
+
     try:
         plain = _generate_checked(data, profile_name, package, contracts, **options)
     except GenerationRejected as exc:

@@ -5,6 +5,28 @@ Gebruik
 2. Kies bij "2. Kies tuning" Stage 1 en klik "3. Maak getunde BIN"; kies waar u opslaat.
 3. Lees de reden als het bestand wordt geweigerd; anders staat naast de BIN een .rapport.json.
 
+OFF-profielen en herstel (4 december 2026)
+- Werk na het installeren van deze versie de bibliotheek bij. Oude pakketten missen
+  soms de brongegevens die de nieuwe OFF-route controleert.
+- Diesel: AdBlue/SCR OFF, DPF OFF, EGR OFF en DPF + EGR OFF.
+  Benzine: KAT OFF en OPF/GPF OFF. KAT is apart van Lambda; GPF is apart van DPF.
+- Deze zes keuzes gebruiken uitsluitend een volledige OFF-versie van exact hetzelfde
+  ingelezen origineel uit uw bibliotheek. Zowel invoer als uitvoer worden met SHA-256
+  vergeleken. Een gecombineerde bronversie wordt niet opgesplitst in losse oplossingen.
+- De onderstaande overzetmogelijkheden voor andere tuning gelden niet voor OFF:
+  geen percentages, andere leesvorm, TEST of zelf samengestelde OFF-patches.
+- CS- (ongeldige checksum in de bron) wordt geweigerd. De overige checksumvoorwaarden
+  blijven gelden; de aanwezigheid van een OFF-versie geeft geen automatische exportvrijgave.
+- Werking, fysieke uitrusting van het voertuig en overige beveiligingen in de bronversie
+  zijn niet onafhankelijk door deze software gevalideerd. Lees het rapport bij de BIN.
+- Als een gekoppelde DAMOS bekende wijzigingen aan andere beveiligingen/diagnoses
+  aanwijst (zoals rem-, ESP- of motorbeschermingsdiagnoses), wordt de bronversie geweigerd.
+  Een ontbrekende DAMOS blijft "niet beoordeeld"; geen treffer is geen veiligheidsbewijs.
+- Bij openen wordt de ingelezen toestand gearchiveerd. "Origineel herstellen" schrijft
+  exact die bytes naar een nieuw bestand na integriteitscontrole. Dit is niet automatisch
+  fabriekssoftware. Originelen en eerdere exports worden niet overschreven.
+- Pak de volledige portable map uit, inclusief _internal. Kopieer niet alleen de EXE.
+
 Bibliotheek
 - "Bibliotheek..." > Bronmappen: voeg mappen toe met "+ Map toevoegen..." (ook lokale
   schijven) en klik "Bibliotheek bijwerken". Dit loopt op de achtergrond door, ook als u
@@ -13,8 +35,11 @@ Bibliotheek
 - Alle soorten tuning uit uw projecten worden geleerd (Stage 1/2/3, EGR, DPF, AdBlue,
   Pop & Bang, Vmax, DTC, ... en combinaties). Na "Open origineel" toont de lijst bij
   stap 2 wat uw database voor die software heeft.
-- Een origineel dat in de database voorkomt, krijgt exact die tuning terug.
-- Andere software/hardware maar vergelijkbaar bestand (zoals 95% match in WinOLS): de app
+- Emissiefuncties... toont per ingelezen bestand een passende referentie, geblokkeerde
+  export of ontbrekende ondersteuning. Dit bewijst niet welke onderdelen de auto heeft.
+  Ook via: OLSTuner.exe off-support origineel.bin (JSON, geen BIN-export).
+- Een exacte OFF-referentie wordt alleen na bron-, hash- en integriteitscontrole gebruikt.
+- Voor overige ondersteunde tunings met andere software/hardware (zoals 95% match): de app
   zoekt het meest gelijkende bestand en zet elke wijziging over (ook verschoven kaarten,
   andere waarden worden omgerekend). Bij "Instellingen" staan de grenzen (standaard 70% /
   100%). Een al (half) getuned bestand wordt nooit nog eens getuned.
@@ -24,7 +49,7 @@ Bibliotheek
 - Blijven oefenen: knop in de bibliotheek. Scant nieuwe projecten, leert, oefent en begint
   elke 30 minuten opnieuw, tot u op Stoppen drukt. Nieuw aangesloten schijven (Database 1-4)
   worden elke ronde meegenomen; wat eerder geleerd is blijft bewaard als een schijf ontbreekt.
-- Andere uitleesvorm: is uw bestand groter of kleiner dan de voorbeelden (bijv. volledige
+- Andere uitleesvorm bij overige tunings: is uw bestand groter of kleiner dan de voorbeelden (bijv. volledige
   flash tegenover alleen kalibratie), dan zoekt hij ook daar het meest gelijkende origineel.
 - Versies: elke bijwerking maakt automatisch een nieuwe versie; "Terug naar vorige
   versie" en "Back-up maken/terugzetten" (om naar een andere pc te verhuizen).

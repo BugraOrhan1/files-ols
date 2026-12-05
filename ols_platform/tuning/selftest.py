@@ -7,6 +7,7 @@ import json
 import random
 import struct
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 from .export import ExportBlocked, export_result
@@ -66,5 +67,28 @@ def run() -> dict:
             checks["no_overwrite"] = False
         except ExportBlocked as exc:
             checks["no_overwrite"] = exc.code == "exists"
+        from .originals import intake, restore
+        from .support import REFERENCE_PROFILES
+        from .ols_versions import profile_label
+
+        # Exercises the bundled OFF route. These fabricated fixtures only test
+        # byte reproduction and packaging, never real ECU behaviour.
+        base = pairs[0]
+        source, receipt = intake(root / "store", base.original, "intake.bin")
+        checks["restore_intake"] = restore(receipt, receipt["input_sha256"], root / "restored.bin").read_bytes() == base.original
+        for profile in sorted(REFERENCE_PROFILES):
+            pair = replace(base, profile=profile, record=dict(base.record,
+                original_sha256=hashlib.sha256(base.original).hexdigest(),
+                tuned_sha256=hashlib.sha256(base.tuned).hexdigest(), tuned_version_name=profile_label(profile)))
+            off_package = build_package([pair])
+            made = generate(base.original, profile, off_package, store.contracts())
+            output, _ = export_result(made, source, root / "off", profile + ".bin", off_package)
+            checks[profile] = output.read_bytes() == base.tuned
+            altered = base.original[:-1] + bytes([base.original[-1] ^ 1])
+            try:
+                generate(altered, profile, off_package, test=True, min_similarity=0)
+                checks[profile + "_unknown_refused"] = False
+            except GenerationRejected:
+                checks[profile + "_unknown_refused"] = True
     checks["passed"] = all(checks.values())
     return checks

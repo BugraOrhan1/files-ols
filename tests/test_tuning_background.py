@@ -72,7 +72,10 @@ class ParallelLibraryTests(unittest.TestCase):
             original = make_original(999, Variant(sw="SWSYN-0001"), calibration_scale=1.0)
             _f, _v, profiles = available_profiles(original, package)
             self.assertEqual(profiles, ["stage1", "egr_off"])
-            self.assertEqual(generate(original, "egr_off", package).output, egr(original))
+            from ols_platform.tuning.generate import GenerationRejected
+            with self.assertRaises(GenerationRejected) as refused:
+                generate(original, "egr_off", package)
+            self.assertEqual(refused.exception.code, "unsupported_function")
 
 
 class BackgroundWorkerTests(unittest.TestCase):
