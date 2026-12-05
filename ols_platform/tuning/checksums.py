@@ -50,6 +50,21 @@ KIND_LABELS = {"MULTIPOINT": "multipoint (ME7)", "MEDC17": "MED17/EDC17-blok"}
 
 # ----- ME7 multipoint ---------------------------------------------------------
 
+try:  # optional: with numpy the candidates are picked in one pass (0.42 s -> a few ms for a 4 MB file)
+    import numpy as _np
+except Exception:  # noqa: BLE001 - not installed or not loading on this PC: the loop below still works
+    _np = None
+
+
+def _inverse_pairs(image: bytes, shift: int, words) -> Any:
+    """The indexes i where words[i + 2] is the inverse of words[i + 3], in order (all i without numpy)."""
+
+    if _np is None or len(words) < 4:
+        return range(len(words) - 3)
+    seen = _np.frombuffer(image, dtype="<u4", offset=shift, count=len(words))
+    return (_np.flatnonzero((seen[2:-1] ^ seen[3:]) == 0xFFFFFFFF)).tolist()
+
+
 def multipoint_records(image: bytes) -> list[tuple[int, int, int, int]]:
     """(offset, start, end, stored sum) of every record in the image."""
 
@@ -65,7 +80,7 @@ def multipoint_records(image: bytes) -> list[tuple[int, int, int, int]]:
             return []
         if array("I", [1]).tobytes()[0] != 1:  # big-endian host
             words.byteswap()
-        for i in range(len(words) - 3):
+        for i in _inverse_pairs(image, shift, words):
             stored, inverse = words[i + 2], words[i + 3]
             if stored ^ inverse != 0xFFFFFFFF:
                 continue
