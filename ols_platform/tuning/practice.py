@@ -289,8 +289,12 @@ WORKER_GB = 10.0   # one practice worker holds the whole library (~10 GB measure
 KEEP_FREE_GB = 16.0  # the app/server (~8 GB) and Windows must keep working while practising
 
 
-def total_memory_gb() -> float | None:
+def total_memory_gb(available: bool = False) -> float | None:
+    """The PC's memory in GB; with ``available`` what is free right now (Windows only)."""
+
     if sys.platform != "win32":
+        if available:
+            return None
         try:
             return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
         except (ValueError, OSError, AttributeError):
@@ -311,17 +315,34 @@ def total_memory_gb() -> float | None:
             return None
     except Exception:
         return None
+    if available:
+        return status.ullAvailPhys / 2**30
     return status.ullTotalPhys / 2**30
 
 
-def practice_workers(cpu_workers: int, memory_gb: float | None) -> int:
+FREE_NOW_GB = 6.0  # of the memory that is free right now, this much stays free
+
+
+def practice_workers(cpu_workers: int, memory_gb: float | None, free_gb: float | None = None) -> int:
     """As many practice workers as fit in memory next to the app: four workers of
     ~10 GB on a 32 GB pc left nothing for the server, which then took minutes
-    per file (3 Dec 2026)."""
+    per file (3 Dec 2026). With ``free_gb`` (what is free now) also no more than fit in that: the app's own
+    worker processes hold several GB each."""
 
     if memory_gb is None:
         return 1
-    return max(1, min(cpu_workers, int((memory_gb - KEEP_FREE_GB) // WORKER_GB)))
+    fit = int((memory_gb - KEEP_FREE_GB) // WORKER_GB)
+    if free_gb is not None:
+        fit = min(fit, int((free_gb - FREE_NOW_GB) // WORKER_GB))
+    return max(1, min(cpu_workers, fit))
+
+
+def practice_cores() -> int:
+    """Practice workers the processor allows: half its threads minus one, at least what scanning uses."""
+
+    from .library import default_workers
+
+    return max(default_workers(), (os.cpu_count() or 2) // 2 - 1)
 
 
 def run_practice(library, *, max_tests: int | None = None, workers: int | None = None,
@@ -358,7 +379,8 @@ def run_practice(library, *, max_tests: int | None = None, workers: int | None =
     # one worker chosen for memory still runs in its own process: the library (~10 GB) is freed after
     # practising instead of staying in the learner while it scans
     serial = workers is not None and workers <= 1
-    workers = practice_workers(workers or default_workers(), total_memory_gb())
+    workers = practice_workers(workers or practice_cores(), total_memory_gb(), total_memory_gb(available=True))
+    say(f"Oefenen met {workers} processen tegelijk.")
     tasks = iter([{"pair_id": r["pair_id"], "profile": r["profile"], "exclude": sorted(hidden[r["pair_id"]]),
                    "store_root": str(library.root), "package_path": str(package_path)} for r in todo])
     tested = 0

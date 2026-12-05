@@ -189,6 +189,9 @@ class PracticeMemoryTests(unittest.TestCase):
         self.assertEqual(practice_workers(4, 128), 4)
         self.assertEqual(practice_workers(4, 8), 1)
         self.assertEqual(practice_workers(4, None), 1)
+        self.assertEqual(practice_workers(7, 96, 60), 5)  # what is free now counts too: the app's workers hold memory
+        self.assertEqual(practice_workers(7, 96, 90), 7)
+        self.assertEqual(practice_workers(7, 96, 10), 1)
 
 
 class OtherTuneTests(unittest.TestCase):

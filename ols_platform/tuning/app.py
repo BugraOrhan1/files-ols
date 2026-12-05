@@ -542,6 +542,11 @@ class TunerApp:
         self.active_id = None
         self._tune_seen: dict[str, dict[str, bool]] = {}  # per opened file: a tune was proven in it
         self._known: dict[str, list[str]] = {}  # per opened file: what the recognition database says
+        from .workers import ChoicePool, sensible_workers
+
+        wanted = self.settings.data.get("rekenhulpen")  # worker processes; unset: what the PC's memory allows
+        self.pool = ChoicePool(self.store.root, 0 if self.synchronous else
+                               sensible_workers() if wanted is None else int(wanted), self.log)
         self.reload_package()
         self._after_ids["poll"] = self.root.after(1500, self.poll_background)
         self._after_ids["drain"] = self.root.after(120, self._drain)
@@ -606,6 +611,8 @@ class TunerApp:
     def _package_loaded(self, package, error) -> None:
         self._loading = False
         self._apply_package(package, error)
+        if package is not None and error is None:
+            self.pool.start(package["package_id"])  # the workers load this version too, in the background
 
     def _apply_package(self, package, exc) -> None:
         if exc is not None:
@@ -882,9 +889,19 @@ class TunerApp:
             from .choices import tune_aware
 
             seen = self._tune_seen.setdefault(str(path), {})
-            checked = check_all(tune_aware(lambda p, tuned: generate(data, p, package, store.contracts(), test=True,
-                                                                     on_top=True, tuned=tuned, **options), seen),
-                                found)
+            contracts, pool = store.contracts(), self.pool
+
+            def make(p, tuned):
+                wanted = dict(options, avoid=None, strength=None, test=True, on_top=True, tuned=tuned)
+                return pool.make(data, p, package["package_id"], contracts, wanted,
+                                 lambda: generate(data, p, package, contracts, test=True, on_top=True, tuned=tuned,
+                                                  **options))
+
+            if not seen.get("tuned"):  # every choice starts now on the other cores
+                for p, _label in found:
+                    pool.ahead(data, p, package["package_id"], contracts,
+                               dict(options, avoid=None, strength=None, test=True, on_top=True, tuned=False))
+            checked = check_all(tune_aware(make, seen), found)
             return family, variant, profiles, checked
 
         def done(result, error) -> None:
@@ -1168,7 +1185,7 @@ class TunerApp:
         service = TuneService(self.store, lambda: self.package, options,
                               lambda: Path(self.settings.data["output_dir"]), self.log,
                               stats=lambda: self._stats, damos=lambda: self._damos,
-                              ready_made=bool(self.settings.data.get("kant_en_klaar", True)))
+                              ready_made=bool(self.settings.data.get("kant_en_klaar", True)), pool=self.pool)
         web = WebServer(service, port=int(self.settings.data.get("server_port", 8765)))
         try:
             addresses = web.start()
@@ -1189,6 +1206,7 @@ class TunerApp:
         self.log.info("Server gestart: %s", ", ".join(addresses))
 
     def close(self) -> None:
+        self.pool.stop()
         if self.web is not None:
             self.web.service.ready_made.stop()
             self.web.stop()

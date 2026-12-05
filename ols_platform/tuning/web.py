@@ -91,8 +91,10 @@ class TuneService:
 
     def __init__(self, store, package: Callable[[], Any], options: Callable[[str], dict],
                  output_dir: Callable[[], Path], log=None, stats: Callable[[], dict] = dict,
-                 damos: Callable[[], list] = list, ready_made: bool = False) -> None:
+                 damos: Callable[[], list] = list, ready_made: bool = False, pool=None) -> None:
         from .ready_made import ReadyMade
+
+        self.pool = pool  # worker processes that make choices on other cores (None: all in this process)
 
         self.store = store
         self.package = package
@@ -160,6 +162,16 @@ class TuneService:
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
                                 "candidates": dict(found), "checked": {}}
+        if self.pool is not None:  # every choice starts now, on the other cores; /api/check then finds it made
+            from . import result_cache
+
+            contracts = self.store.contracts()
+            for profile, _label in found:
+                plain = dict(opts, on_top=True, tuned=False)
+                if result_cache.load(self.store.root, result_cache.key(data, profile, package["package_id"],
+                                                                         contracts, plain), data) is None:
+                    self.pool.ahead(data, profile, package["package_id"], contracts,
+                                    dict(plain, avoid=None, strength=None, test=True))
         try:  # what the library knows of this file's hardware and software numbers, with a strict status
             from .identdb import recognise as look_up
 
@@ -241,14 +253,22 @@ class TuneService:
                 raise hit
             if hit is not None:
                 return hit, pops, factor, data
-        with self.lock:
-            try:
-                result = generate(data, profile, package, contracts, avoid=avoid, on_top=True, tuned=tuned,
-                                  strength=None if factor == 1 else factor, test=not avoid, **options)
-            except GenerationRejected as exc:
-                if name is not None:
-                    result_cache.save(self.store.root, name, data, exc)
-                raise
+        def here():
+            with self.lock:
+                return generate(data, profile, package, contracts, avoid=avoid, on_top=True, tuned=tuned,
+                                strength=None if factor == 1 else factor, test=not avoid, **options)
+
+        try:
+            if self.pool is not None and avoid is None:
+                result = self.pool.make(data, profile, package["package_id"], contracts,
+                                        dict(options, on_top=True, tuned=tuned, avoid=None,
+                                             strength=None if factor == 1 else factor, test=True), here)
+            else:
+                result = here()
+        except GenerationRejected as exc:
+            if name is not None:
+                result_cache.save(self.store.root, name, data, exc)
+            raise
         if name is not None:
             result_cache.save(self.store.root, name, data, result)
         return result, pops, factor, data
