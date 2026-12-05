@@ -112,13 +112,20 @@ def part_failed(profile: str, label: str, failed) -> str | None:
 def match_text(result) -> str:
     """What stands behind a made choice: the match, or how it was found when no percentage exists."""
 
+    from .generate import PARTIAL, UNVERIFIED, verification_of
+
     percent, _proof = match_info(result)
-    if percent is not None:
-        return f"match {percent}%"
+    status = verification_of(result)
     identity = getattr(result, "identity", None) or {}
     if str(identity.get("variant", "")).startswith("damos:"):
-        return "op kaartnaam (damos)"
-    return ""
+        return "NIET GEVERIFIEERD – op kaartnaam (damos)"
+    if status == UNVERIFIED:
+        return "NIET GEVERIFIEERD (TEST)"
+    if percent is None:
+        return ""
+    if status == PARTIAL:
+        return f"GEDEELTELIJK {percent}% – andere software"
+    return f"match {percent}%"
 
 
 def shown_label(label: str, result) -> str:
@@ -273,6 +280,22 @@ def match_info(result) -> tuple[int | None, str]:
     """(match %, proof) of a made tune, shown with the choice (the user, 3 Dec 2026: at least 90%,
     preferably 95-100%, and proof that the maps really are in this file)."""
 
+    from .generate import VERIFIED, verification_of
+
+    level = getattr(result, "evidence_level", "")
+    identity = getattr(result, "identity", None) or {}
+    notes = getattr(result, "notes", None) or []
+    if level not in ("EXACT", "KNOWN_PAIR", "MULTI_PROJECT") and verification_of(result) != VERIFIED             and not str(identity.get("variant", "")).startswith("damos:"):
+        # another software: never 100, and never more than the file is alike (the user, 5 Dec 2026)
+        percent, proof = _match_info(result)
+        alike = identity.get("similarity")
+        cap = min(99, int(100 * alike)) if isinstance(alike, (int, float)) else 99
+        return (None if percent is None else min(percent, cap)), (proof + "; het voorbeeld heeft andere software"
+                                                                 if proof else proof)
+    return _match_info(result)
+
+
+def _match_info(result) -> tuple[int | None, str]:
     level = getattr(result, "evidence_level", "")
     identity = getattr(result, "identity", None) or {}
     notes = getattr(result, "notes", None) or []

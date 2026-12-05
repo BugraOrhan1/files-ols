@@ -162,11 +162,13 @@ def add_on_top(data: bytes, profile_name: str, package, contracts: dict | None, 
             ranges[-1] = (ranges[-1][0], max(ranges[-1][1], at + len(cells[at])))
         else:
             ranges.append((at, at + len(cells[at])))
+    from .generate import verification_of
+
     return dataclasses.replace(
         extra, output=final, input_sha256=hashlib.sha256(data).hexdigest(),
         output_sha256=hashlib.sha256(final).hexdigest(), changes=changes, allowed_ranges=ranges,
         evidence_level="COMBINED", notes=notes,
-        identity=dict(extra.identity, on_top_of=base["sha"], base_differs=base["differs"],
+        identity=dict(extra.identity, verification=verification_of(extra), on_top_of=base["sha"], base_differs=base["differs"],
                       added_cells=len(added) + len(settled), present_cells=len(present),
                       settled_cells=len(settled),
                       part_evidence=extra.evidence_level,

@@ -699,6 +699,12 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
     for item in outcome["placed"]:
         how_counts[item["how"]] = how_counts.get(item["how"], 0) + 1
     pair = outcome["pair"]
+    from .transfer import SAME_SOFTWARE_SIMILARITY
+
+    same_software = (donor.get("identity_confirmed") == "full" or (
+        not donor.get("cross_size")
+        and donor.get("same_offset_similarity", donor["similarity"]) >= SAME_SOFTWARE_SIMILARITY))
+    status = VERIFIED if same_software and outcome["coverage"] >= 1.0 else PARTIAL
     notes = [
         f"Overgezet van {donor.get('vehicle') or 'project'} ({donor.get('project', '')}): "
         f"{donor['similarity']:.1%} gelijk aan uw bestand"
@@ -708,6 +714,9 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         f"{len(outcome['placed'])} van {len(pair['edits'])} wijzigingen geplaatst ("
         + ", ".join(f"{n} {how}" for how, n in sorted(how_counts.items())) + ").",
     ]
+    notes.insert(0, "STATUS " + STATUS_TEXT[status])
+    if donor.get("car_proven"):
+        notes.insert(1, "OP DE AUTO BEWEZEN: " + donor["car_proven"])
     if outcome.get("attested") and outcome.get("attested_against_donor"):
         count, projects = outcome["attested"]
         notes.append(f"{count} plek(ken) van uw bestand staan al (bijna) zoals in de tune van het voorbeeld. Precies "
@@ -776,9 +785,40 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
                   "donor_original": donor["original_sha256"],
                   "similarity": round(donor["similarity"], 4), "coverage": round(outcome["coverage"], 4),
                   "identity_confirmed": donor.get("identity_confirmed"),
+                  "same_offset": round(donor.get("same_offset_similarity", donor["similarity"]), 4),
+                  "verification": status, "car_proven": bool(donor.get("car_proven")),
                   "version_name": pair.get("tuned_version_name") or ""},
         evidence_level="DONOR_TRANSFER", integrity=_integrity(family, contracts), notes=notes,
     )
+
+
+VERIFIED, PARTIAL, UNVERIFIED = "VERIFIED 100%", "PARTIAL", "UNVERIFIED"
+_STATUS_ORDER = (VERIFIED, PARTIAL, UNVERIFIED)
+STATUS_TEXT = {
+    VERIFIED: "VERIFIED 100%: exact deze software, alle wijzigingen op identieke originele bytes.",
+    PARTIAL: "PARTIAL: het voorbeeld heeft andere software dan dit bestand. Alle kaarten zijn gevonden, maar dat "
+             "is geen bewijs van volledige compatibiliteit; dit is geen 100% match.",
+    UNVERIFIED: "UNVERIFIED: er is geen echte tune van deze software; dit is een TEST.",
+}
+
+
+def verification_of(result) -> str:
+    """VERIFIED 100% only when the tune comes from this very software and landed on identical bytes (the user,
+    5 Dec 2026: a 97% match is never shown as 100%, after a '100%' BMW tune from other software did not drive)."""
+
+    identity = getattr(result, "identity", None) or {}
+    level = getattr(result, "evidence_level", "")
+    if identity.get("verification") in _STATUS_ORDER:
+        return identity["verification"]
+    if level == "TEST" or str(identity.get("variant", "")).startswith("damos:"):
+        return UNVERIFIED
+    if level in ("EXACT", "KNOWN_PAIR", "MULTI_PROJECT"):
+        return VERIFIED
+    return PARTIAL
+
+
+def worst_status(statuses) -> str:
+    return max(statuses, key=_STATUS_ORDER.index, default=PARTIAL)
 
 
 def match_line(result: GenerationResult) -> str:
@@ -1146,7 +1186,8 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
         package_id=base.package_id, input_sha256=base.input_sha256,
         output_sha256=hashlib.sha256(output).hexdigest(), changes=changes,
         allowed_ranges=sorted({tuple(x) for r in results for x in r.allowed_ranges}),
-        identity=dict(base.identity, parts=parts), evidence_level="COMBINED", integrity=integrity, notes=notes)
+        identity=dict(base.identity, parts=parts, verification=worst_status(verification_of(r) for r in results)),
+        evidence_level="COMBINED", integrity=integrity, notes=notes)
 
 
 def _generate_single(data: bytes, profile_name: str, package, contracts: dict | None = None, **options

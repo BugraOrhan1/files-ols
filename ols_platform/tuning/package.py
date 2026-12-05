@@ -389,6 +389,14 @@ class Package:
         if hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError(f"Variantbestand {variant_id} in het modelpakket is beschadigd.")
         data = json.loads(raw)
+        if self.path is not None:  # examples that failed on a car or in an audit are never used (see .audit)
+            from .audit import rejected
+
+            bad = rejected(Path(self.path).parent.parent)
+            if bad:
+                for profile, pairs in data.get("known_pairs", {}).items():
+                    data["known_pairs"][profile] = [q for q in pairs if q.get("pair_id") not in bad
+                                                    and q.get("tuned_sha256") not in bad]
         self._cache = {variant_id: data}  # keep at most one variant in memory
         return data
 

@@ -175,12 +175,30 @@ def _found_cache(data: bytes) -> dict[bytes, bool]:
     """Per thread: snippet -> found in ``data``. Every choice of a file ranks the donors again and many
     donors share snippets; searching 8 MB once per snippet instead of per donor and per choice."""
 
-    held = getattr(_SEEN, "data", None)
-    if held is not data:
-        if held is None or len(held) != len(data) or held != data:
-            _SEEN.found, _SEEN.prescreen = {}, None
-        _SEEN.data = data
-    return _SEEN.found
+    return _file_memo(data)["found"]
+
+
+_FILE_MEMO: dict[bytes, dict[str, Any]] = {}
+_FILE_MEMO_SIZE = 8
+
+
+def _file_memo(data: bytes) -> dict[str, Any]:
+    """What was worked out about ``data`` before: {'found', 'prescreen', 'scores'}.
+
+    Kept per content for the last few files of the whole process, not per thread and not for one file only:
+    the web server answers every choice in a thread of its own, and a file that already holds a tune is
+    tried next to its factory file, turn by turn (measured 5 Dec 2026: 11 full rankings for one file)."""
+
+    if getattr(_SEEN, "data", None) is data:
+        return _SEEN.memo
+    key = hashlib.sha256(data).digest()
+    memo = _FILE_MEMO.get(key)
+    if memo is None:
+        while len(_FILE_MEMO) >= _FILE_MEMO_SIZE:
+            _FILE_MEMO.pop(next(iter(_FILE_MEMO)), None)
+        memo = _FILE_MEMO[key] = {"found": {}, "prescreen": None, "scores": None}
+    _SEEN.data, _SEEN.memo = data, memo
+    return memo
 
 
 def shifted_similarity(data: bytes, anchor_blob: bytes, give_up_below: float = 0.3) -> float:
@@ -235,8 +253,8 @@ def prescreen(package, data: bytes) -> list[float]:
     140,000), so the few that get a full comparison are the right ones and
     not the first ones of a long list."""
 
-    _found_cache(data)  # resets the per-thread results when ``data`` is another file
-    memo = getattr(_SEEN, "prescreen", None)
+    held = _file_memo(data)
+    memo = held["prescreen"]
     if memo is not None and memo[0] is package:
         return memo[1]
     keys, starts, wanted = _anchor_index(package)
@@ -249,7 +267,7 @@ def prescreen(package, data: bytes) -> list[float]:
     for i in range(len(starts) - 1):
         own = keys[starts[i]:starts[i + 1]]
         out.append(sum(k in found for k in own) / len(own) if own else 0.0)
-    _SEEN.prescreen = (package, out)
+    held["prescreen"] = (package, out)
     return out
 
 
@@ -302,6 +320,21 @@ def rank_donors(package, data: bytes, hint: str = "", profile: str | None = None
     return [dict(d) for d in cached]
 
 
+_DONOR_TOKENS: dict[str, frozenset[str]] = {}
+
+
+def _donor_tokens(entry: dict[str, Any]) -> frozenset[str]:
+    """The words of a donor's vehicle, ECU and project name (asked for every donor with every choice)."""
+
+    text = " ".join((entry.get("vehicle", ""), entry.get("ecu", ""), entry.get("project", "")))
+    found = _DONOR_TOKENS.get(text)
+    if found is None:
+        if len(_DONOR_TOKENS) > 400000:
+            _DONOR_TOKENS.clear()
+        found = _DONOR_TOKENS[text] = frozenset(hint_tokens(text))
+    return found
+
+
 def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = None,
                  min_similarity: float = DEFAULT_MIN_SIMILARITY, exclude: set[str] | None = None,
                  family_floor: dict[str, float] | None = None) -> list[dict[str, Any]]:
@@ -323,6 +356,10 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
     promising = []
     forms = _read_forms(package)
     shares = prescreen(package, data)
+    held = _file_memo(data)
+    if held["scores"] is None or held["scores"][0] is not package:
+        held["scores"] = (package, {})
+    scores = held["scores"][1]  # same-offset score per donor: the same for every choice of this file
     for entry, share in zip(package.fingerprints(), shares):
         if entry["original_sha256"] in exclude:
             continue
@@ -334,13 +371,13 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
             # here; the donor's anchor snippets are searched anywhere instead.
             expected = min(1.0, len(data) / entry["size"]) if entry["size"] else 1.0
             if entry.get("anchors") and share >= PRESCREEN_SHARE * expected and sizes_compatible(entry["size"], len(data), forms):
-                donor_tokens = hint_tokens(" ".join((entry.get("vehicle", ""), entry.get("ecu", ""),
-                                                     entry.get("project", ""))))
-                cross_size.append((min(1.0, share / expected), len(tokens & donor_tokens), entry))
+                cross_size.append((min(1.0, share / expected), len(tokens & _donor_tokens(entry)) if tokens else 0,
+                                   entry))
             continue
-        score = fast_similarity(input_value, input_words, _donor_print(cache, entry))
-        donor_tokens = hint_tokens(" ".join((entry.get("vehicle", ""), entry.get("ecu", ""), entry.get("project", ""))))
-        stage1.append((score, len(tokens & donor_tokens), entry))
+        score = scores.get(id(entry))
+        if score is None:
+            score = scores[id(entry)] = fast_similarity(input_value, input_words, _donor_print(cache, entry))
+        stage1.append((score, len(tokens & _donor_tokens(entry)) if tokens else 0, entry))
         if score < min_similarity and share >= PRESCREEN_SHARE:
             promising.append((-share, -score, entry["original_sha256"], id(entry)))
     stage1.sort(key=lambda item: (-(item[0] + 0.02 * min(item[1], 5)), item[2]["original_sha256"]))
@@ -1396,6 +1433,24 @@ def _overlap(original: bytes, one: bytes, other: bytes) -> float:
     return len(a & b) / len(a | b) if a | b else 0.0
 
 
+SAME_TUNE = 0.98          # share of cells two transferred tunes must share, with equal bytes, to be one tune
+SAME_TUNE_EXTRA = 4       # donors more that are asked when some turned out to hold the same tune
+
+
+def same_tune(original: bytes, one: bytes, other: bytes) -> bool:
+    """Two transferred tunes that are one and the same tune: the same project stored twice (two databases,
+    a full read and a calibration-only read). It is no second opinion: on 5 Dec 2026 a BMW G20 tune that
+    overwrote seven values in front of a map was 'confirmed' by its own copy, and the car did not drive."""
+
+    if one == other:
+        return True
+    a, b = _changed_cells(original, one), _changed_cells(original, other)
+    shared = a & b
+    if not shared or len(shared) < SAME_TUNE * len(a | b):
+        return False
+    return sum(one[i:i + 2] == other[i:i + 2] for i in shared) >= SAME_TUNE * len(shared)
+
+
 MISSING_OTHERS = 3        # at least this many other donors ...
 MISSING_CELLS = 64        # ... all change this many cells the chosen tune leaves alone: probably a map left out
 MISSING_SHOWN = 5         # places named in the warning
@@ -1440,15 +1495,22 @@ def with_second_opinions(data: bytes, profile: str, package, outcome: dict[str, 
     looks_tuned = bool(outcome.get("placed") and outcome.get("pair")
                        and hint_of_tune(data, outcome["pair"]["edits"], outcome["placed"]))
     floor = outcome["donor"]["similarity"] - OPINION_WINDOW
-    for _ in range(SECOND_OPINIONS):
+    copies: set[str] = set()  # donors that hold a tune already in ``outcomes``: the same tune, no opinion
+    for _ in range(SECOND_OPINIONS + SAME_TUNE_EXTRA):
+        if len(outcomes) > SECOND_OPINIONS:
+            break
         other = transfer(data, profile, package, hint=hint, family_floor=family_floor, min_similarity=min_similarity,
-                         min_coverage=1.0, skip={o["donor"]["original_sha256"] for o in outcomes} | set(skip or ()))
+                         min_coverage=1.0,
+                         skip={o["donor"]["original_sha256"] for o in outcomes} | copies | set(skip or ()))
         looks_tuned |= other["status"] != "ok" and other.get("code") in ("possibly_tuned", "partially_tuned")
         if other["status"] != "ok" or other["donor"]["similarity"] < floor:
             break
         if other.get("placed") and other.get("pair"):
             cells, toward = moved_toward_tune(data, other["pair"]["edits"], other["placed"])
             looks_tuned |= cells >= WARN_CELLS and toward >= WARN_SHARE * cells
+        if any(same_tune(data, other["output"], o["output"]) for o in outcomes):
+            copies.add(other["donor"]["original_sha256"])
+            continue
         outcomes.append(other)
     agree = [[None if a is b else _direction_agreement(data, a["output"], b["output"]) for b in outcomes]
              for a in outcomes]
@@ -1468,7 +1530,7 @@ def with_second_opinions(data: bytes, profile: str, package, outcome: dict[str, 
         "missing_cells": sum(end - start for start, end in missing) // 2, "missing_at": missing[:MISSING_SHOWN],
         "opinions": len(values), "agreement": agreement, "compared": len(outcomes), "replaced_first": chosen != 0,
         "contradicted": len(values) >= 2 and agreement < OPINION_MINIMUM,
-        "looks_tuned": looks_tuned}
+        "looks_tuned": looks_tuned, "copies": len(copies)}
 
 
 def _other_software(donor: dict[str, Any]) -> bool:
@@ -1522,6 +1584,14 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
     donors = (_prefer_closest_values(data, profile, package, donors, strength) if strength
               else _prefer_closest_values(data, profile, package, donors))
     maps_root = store_root_of(package)
+    if maps_root is not None:  # the example that drove well on this very car comes first (see .audit)
+        from .audit import proven
+
+        known_good = proven(maps_root).get(hashlib.sha256(data).hexdigest())
+        if known_good:
+            first = [dict(d, car_proven=known_good.get("note", "")) for d in donors
+                     if d["original_sha256"] == known_good.get("donor_original")]
+            donors = first + [d for d in donors if d["original_sha256"] != known_good.get("donor_original")]
     best = None
     suspect = None  # partial-presence finding from a donor with other software
     clean = False   # an earlier donor compared many recalculated cells and saw no tune in them

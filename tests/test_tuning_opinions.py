@@ -9,6 +9,10 @@ from ols_platform.tuning import transfer as tr
 ORIGINAL = struct.pack("<8H", *[1000 + 40 * i for i in range(8)])
 UP = struct.pack("<8H", *[1200 + 40 * i for i in range(8)])
 DOWN = struct.pack("<8H", *[800 + 40 * i for i in range(8)])
+UP_B = struct.pack("<8H", *[1150 + 40 * i for i in range(8)])     # another tuner, the same way
+UP_C = struct.pack("<8H", *[1260 + 40 * i for i in range(8)])
+DOWN_B = struct.pack("<8H", *[850 + 40 * i for i in range(8)])
+DOWN_C = struct.pack("<8H", *[760 + 40 * i for i in range(8)])
 
 
 def run(outputs, similarities=None):
@@ -155,25 +159,37 @@ class TowardTests(unittest.TestCase):
 
 class OpinionTests(unittest.TestCase):
     def test_agreeing_donors(self):
-        result, called = run([UP, UP])
+        result, called = run([UP_B, UP_C])
         self.assertEqual((result["opinions"], result["agreement"], result["contradicted"]), (2, 1.0, False))
         self.assertEqual(called.call_args_list[1].kwargs["skip"], {"me", "d0"})
 
     def test_contradiction_needs_two_opinions(self):
-        self.assertTrue(run([UP, DOWN, DOWN, DOWN])[0]["contradicted"])
+        self.assertTrue(run([UP_B, DOWN, DOWN_B, DOWN_C])[0]["contradicted"])
         self.assertFalse(run([DOWN])[0]["contradicted"])
 
     def test_the_tune_the_others_agree_with_is_used(self):
-        result, _ = run([DOWN, DOWN])  # mine is the odd one out
-        self.assertEqual(result["chosen"]["output"], DOWN)
+        result, _ = run([DOWN, DOWN_B])  # mine is the odd one out
+        self.assertIn(result["chosen"]["output"], (DOWN, DOWN_B))
         self.assertTrue(result["replaced_first"])
-        result, _ = run([UP, DOWN])
-        self.assertEqual(result["chosen"]["donor"]["original_sha256"], "me")
+        result, _ = run([UP_B, DOWN])
+        self.assertIn(result["chosen"]["donor"]["original_sha256"], ("me", "d0"))  # one of the two that agree
         result, _ = run([DOWN])  # two tunes: no majority, the most similar one stays
         self.assertEqual(result["chosen"]["donor"]["original_sha256"], "me")
 
+    def test_the_same_tune_stored_twice_is_no_opinion(self):
+        """BMW G20, 5 Dec 2026: a faulty tune and its copy in another database outvoted the sound one."""
+        result, called = run([UP, UP])  # both are my own tune again
+        self.assertEqual((result["opinions"], result["copies"], result["compared"]), (0, 2, 1))
+        result, called = run([DOWN, DOWN, DOWN])  # one other tune, stored three times: no majority against mine
+        self.assertEqual(result["chosen"]["donor"]["original_sha256"], "me")
+        self.assertEqual((result["opinions"], result["copies"]), (1, 2))
+        self.assertEqual(called.call_args_list[2].kwargs["skip"], {"me", "d0", "d1"})  # a copy is not asked again
+        self.assertTrue(tr.same_tune(ORIGINAL, UP, UP))
+        self.assertFalse(tr.same_tune(ORIGINAL, UP, UP_B))
+        self.assertFalse(tr.same_tune(ORIGINAL, UP, ORIGINAL))
+
     def test_much_less_similar_donors_are_not_asked(self):
-        self.assertEqual(run([DOWN, DOWN], [0.80, 0.80])[0]["opinions"], 0)
+        self.assertEqual(run([DOWN, DOWN_B], [0.80, 0.80])[0]["opinions"], 0)
 
     def test_nothing_in_common_is_no_opinion(self):
         self.assertIsNone(run([ORIGINAL, ORIGINAL])[0]["agreement"])

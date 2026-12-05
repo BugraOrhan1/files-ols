@@ -160,7 +160,13 @@ class TuneService:
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
                                 "candidates": dict(found), "checked": {}}
-        return {"token": token, "name": safe, "size": len(data),
+        try:  # what the library knows of this file's hardware and software numbers, with a strict status
+            from .identdb import recognise as look_up
+
+            known = look_up(self.store.root, data, self.damos())
+        except Exception as exc:  # the recognition is extra: it never blocks tuning
+            known = {"status": "UNVERIFIED", "why": f"Herkenning niet beschikbaar: {exc}", "tunings": [], "numbers": {}}
+        return {"token": token, "name": safe, "size": len(data), "known": known,
                 "candidates": [{"profile": p, "label": label} for p, label in found],
                 "ecu": (family or {}).get("ecu_type") or (family or {}).get("family_key") or "onbekend",
                 "notice": notice}
@@ -607,6 +613,7 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <div class="card"><h2>2 · Tuning</h2><div class="row"><select id="profile" disabled></select>
 <span id="pops" class="row" hidden><button id="softer">Zachter</button><span id="strength">sterkte 100%</span><button id="harder">Harder</button></span></div>
 <div id="checking" class="muted" style="margin-top:6px"></div>
+<div id="known" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:14px"></div>
 <div id="tuned" style="display:none;margin-top:8px;padding:8px 10px;border:2px solid #b45309;border-radius:6px;background:#fff7ed;color:#7c2d12;font-weight:600"></div>
 <div class="muted" style="margin-top:6px">Alleen tunings die voor dit bestand echt gemaakt zijn, staan in de lijst. Met (TEST) erachter: niet bewezen voor dit bestand, eerst op de auto testen.</div></div>
 <div class="card"><h2>3 · Getunde BIN</h2><div class="row"><button id="make" class="primary" disabled>Maak getunde BIN</button>
@@ -636,9 +643,22 @@ async function download(url,okTitle,okText){const r=await fetch(url);
 $("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(true);show("info","Bestand wordt herkend…","");
  try{const j=await call("/api/open",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name)},body:await f.arrayBuffer()});
   token=j.token;level=0;$("report").disabled=true;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ECU ${j.ecu}`;
-  const s=$("profile");s.innerHTML="";setBusy(false);s.disabled=true;
+  const s=$("profile");s.innerHTML="";setBusy(false);s.disabled=true;showKnown(j.known);
   await checkAll(j);}
  catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
+function showKnown(k){const box=$("known");if(!k){box.style.display="none";return;}
+ const color={"VERIFIED 100%":"#166534","PARTIAL":"#b45309","UNVERIFIED":"#991b1b"}[k.status]||"#334155";
+ const rows=[["Merk",k.brand],["Model",[k.vehicle,k.model].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" · ")],
+  ["Bouwjaar",k.year],["Motor",[k.engine,k.power,k.fuel].filter(Boolean).join(" · ")],["Versnellingsbak",k.gearbox],
+  ["ECU",[k.ecu_manufacturer,k.ecu_type].filter(Boolean).join(" ")],["Hardwarenummer",[k.hw_number,k.hw_code].filter(Boolean).join(" / ")],
+  ["Softwarenummer",k.sw_number],["Damos/A2L",k.damos?`${k.damos.label} (EPK ${k.damos.epk}, ${k.damos.maps} kaarten)`:k.damos_file?`${k.damos_file} (EPK in dit origineel gevonden)`:"geen passende damos"],
+  ["Tunings van deze software",(k.tunings||[]).length?`${k.tunings.length} soorten voorbeelden`:(k.related_tunings||[]).length?"alleen van verwante software":"geen"]];
+ box.textContent="";const head=document.createElement("div");head.style.cssText="font-weight:700;color:"+color;
+ head.textContent="Herkenning: "+k.status;box.appendChild(head);
+ const why=document.createElement("div");why.style.cssText="margin:2px 0 6px;color:#475569";why.textContent=k.why||"";box.appendChild(why);
+ for(const [name,value] of rows){if(!value)continue;const d=document.createElement("div");
+  const b=document.createElement("b");b.textContent=name+": ";d.appendChild(b);d.appendChild(document.createTextNode(value));box.appendChild(d);}
+ box.style.display="block";}
 async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.length;let first=true,edited=null;
  $("tuned").style.display="none";
  show("info","Beschikbare tunings worden gezocht…","Alleen tunings die voor dit bestand echt gemaakt kunnen worden, komen in de lijst.");

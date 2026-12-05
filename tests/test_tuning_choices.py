@@ -106,10 +106,27 @@ class ShownLabelTests(unittest.TestCase):
             evidence_level, identity, notes, changes = "KNOWN_PAIR", {}, [], []
 
         self.assertEqual(C.shown_label("Stage 1", R()), "Stage 1 – match 100%")
-        R.evidence_level, R.identity = "DONOR_TRANSFER", {"on_top_of": "x", "added_cells": 5}
+        R.evidence_level, R.identity = "COMBINED", {"on_top_of": "x", "added_cells": 5, "verification": "VERIFIED 100%"}
         self.assertEqual(C.shown_label("Pop & Bang", R()), "Pop & Bang (erbij) – match 100%")
         R.evidence_level, R.identity = "TEST", {}
-        self.assertEqual(C.shown_label("Vmax (TEST)", R()), "Vmax (TEST)")
+        self.assertEqual(C.shown_label("Vmax (TEST)", R()), "Vmax (TEST) – NIET GEVERIFIEERD (TEST)")
+
+    def test_another_software_is_never_shown_as_100(self):
+        """The user, 5 Dec 2026: a 97% match is never 100%; a BMW tune from other software showed 100% and
+        the car did not drive."""
+
+        class R:
+            evidence_level, changes = "DONOR_TRANSFER", []
+            notes = ["109 van 109 wijzigingen geplaatst (109 verschoven)."]
+            identity = {"similarity": 1.0, "verification": "PARTIAL"}
+
+        self.assertEqual(C.shown_label("Stage 1", R()), "Stage 1 – GEDEELTELIJK 99% – andere software")
+        R.identity = {"similarity": 0.97, "verification": "PARTIAL"}
+        self.assertEqual(C.match_info(R())[0], 97)
+        R.identity = {"similarity": 0.9995, "verification": "VERIFIED 100%"}
+        self.assertEqual(C.shown_label("Stage 1", R()), "Stage 1 – match 100%")
+        R.identity = {"similarity": 0.99}  # nothing said about the software: not verified
+        self.assertEqual(C.match_info(R())[0], 99)
 
 
 class CombinationTests(unittest.TestCase):
@@ -204,8 +221,11 @@ class MatchProofTests(unittest.TestCase):
         self.assertEqual(C.match_info(self.made("KNOWN_PAIR"))[0], 100)
         self.assertEqual(C.match_info(self.made("MULTI_PROJECT"))[0], 100)
         percent, proof = C.match_info(self.made("DONOR_TRANSFER", ["Overgezet van X", "206 van 206 wijzigingen geplaatst (198 verschoven)."]))
-        self.assertEqual(percent, 100)
+        self.assertEqual(percent, 99)  # all placed, but nothing says it is this software
         self.assertIn("206 van 206", proof)
+        verified = self.made("DONOR_TRANSFER", ["206 van 206 wijzigingen geplaatst (206 zelfde plek)."],
+                             {"verification": "VERIFIED 100%"})
+        self.assertEqual(C.match_info(verified)[0], 100)
         combined = self.made("COMBINED", ["Stage 1: 40 van 40 wijzigingen geplaatst (exact).",
                                           "Vmax: 9 van 10 wijzigingen geplaatst (verschoven)."])
         self.assertEqual(C.match_info(combined)[0], 90)  # the weakest part counts

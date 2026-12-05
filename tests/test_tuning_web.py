@@ -99,7 +99,8 @@ class ServerTests(unittest.TestCase):
                 raise GenerationRejected("already_tuned", f"Al bewerkt. {ON_TOP_TRIED}: Stage 1 zit al in dit bestand.")
             added = profile == "pop_bang"
             return SimpleNamespace(evidence_level="COMBINED" if added else "TEST", notes=[], changes=[],
-                                   identity={"on_top_of": "s", "added_cells": 50} if added else {}), False, 1.0, b""
+                                   identity={"on_top_of": "s", "added_cells": 50, "verification": "VERIFIED 100%"} if added
+                                   else {}), False, 1.0, b""
 
         def check(profile):
             return self.post("/api/check", json.dumps({"token": opened["token"], "profile": profile}).encode())

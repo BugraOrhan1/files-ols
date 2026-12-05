@@ -541,6 +541,7 @@ class TunerApp:
 
         self.active_id = None
         self._tune_seen: dict[str, dict[str, bool]] = {}  # per opened file: a tune was proven in it
+        self._known: dict[str, list[str]] = {}  # per opened file: what the recognition database says
         self.reload_package()
         self._after_ids["poll"] = self.root.after(1500, self.poll_background)
         self._after_ids["drain"] = self.root.after(120, self._drain)
@@ -859,6 +860,12 @@ class TunerApp:
             from .exact import known_versions
 
             data = path.read_bytes()
+            try:  # what the library knows about this file; never in the way of tuning
+                from . import identdb
+
+                self._known[str(path)] = identdb.lines(identdb.recognise(store.root, data, self._damos))
+            except Exception:  # noqa: BLE001
+                self.log.exception("Herkenningsdatabase kon niet gelezen worden")
             try:
                 family, variant, profiles = available_profiles(data, package, options["hint"],
                                                                options["min_similarity"], options["family_floor"])
@@ -1008,6 +1015,7 @@ class TunerApp:
                       result.integrity["contract"])
         lines = result_lines(result, self.original.read_bytes() if self.original is not None else None,
                              self.original, self._stats, self._damos)
+        lines += getattr(self, "_known", {}).get(str(self.original), [])
         if not result.integrity["ready_for_use"]:
             if "checksum_correction" in result.integrity:
                 lines.append("De app heeft de ME7-checksums zelf gecorrigeerd en gecontroleerd. Klik op 'Checksum "
