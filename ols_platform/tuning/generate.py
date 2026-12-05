@@ -687,11 +687,11 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
             raise GenerationRejected(outcome["code"], outcome["reason"])
         prefix = (earlier.message + " ") if earlier is not None else ""
         code = outcome["code"]
-        if earlier is not None and earlier.code == "ecu_not_recognized" and code == "no_similar_original"                 and "geen motor-ECU" not in earlier.message:
+        if earlier is not None and earlier.code == "ecu_not_recognized" and "geen motor-ECU" not in earlier.message:
             # weekend measurement, 5 Dec 2026: Stage 1 was made from a similar file while Stage 2 of the same
-            # file said 'ECU niet herkend'. What is missing is an example with this tuning: that comes first.
-            raise GenerationRejected(earlier.code, outcome["reason"] + " " + earlier.message.split(". ")[0] + ".",
-                                     outcome)
+            # file said 'ECU niet herkend'. Why no example could be used says more: that comes first.
+            raise GenerationRejected(earlier.code if code == "no_similar_original" else code,
+                                     outcome["reason"] + " " + earlier.message.split(". ")[0] + ".", outcome)
         if earlier is not None and (code == "no_similar_original" or earlier.code in (
                 "cell_out_of_range", "layout_mismatch", "patch_region_mismatch")):
             code = earlier.code  # the recognised variant's own finding stays the headline
