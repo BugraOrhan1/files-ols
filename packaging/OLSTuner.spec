@@ -10,7 +10,7 @@ a = Analysis(
     [os.path.join(ROOT, "packaging", "ols_tuner_entry.py")],
     pathex=[ROOT],
     hiddenimports=["ols_platform.reader", "ols_platform.tuning.__main__"],
-    excludes=["ols_reader", "pytest", "numpy", "matplotlib"],
+    excludes=["ols_reader", "pytest", "matplotlib"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)
