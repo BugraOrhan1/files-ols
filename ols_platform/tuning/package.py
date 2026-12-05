@@ -311,7 +311,9 @@ class _CompressedBlobs:
         return self[key] if key in self._where else default
 
 
-VARIANTS_KEPT = 4  # unpacked variants kept in memory (was one: 93 loads for one choice, 5 Dec 2026)
+VARIANTS_KEPT = 4  # unpacked variants kept in memory at least (was one: 93 loads for one choice, 5 Dec 2026)
+VARIANT_BYTES_KEPT = 320_000_000  # ... and more while their JSON together stays below this (unpacked about 4x):
+#                                   one file's choices asked 44 variants 268 times and read 189 of those again
 
 class Package:
     """A loaded package: manifest in memory, variant files on demand."""
@@ -379,6 +381,7 @@ class Package:
 
     def load_variant(self, variant_id: str) -> dict[str, Any]:
         if variant_id in self._cache:
+            self._cache[variant_id] = self._cache.pop(variant_id)  # most recently used last
             return self._cache[variant_id]
         if self._sha_of is None:
             self._sha_of = {variant["variant_id"]: variant["sha256"] for _family, variant in self.variants()}
@@ -399,7 +402,11 @@ class Package:
                 for profile, pairs in data.get("known_pairs", {}).items():
                     data["known_pairs"][profile] = [q for q in pairs if q.get("pair_id") not in bad
                                                     and q.get("tuned_sha256") not in bad]
-        while len(self._cache) >= VARIANTS_KEPT:  # one choice goes back and forth between a few variants
+        sizes = self.__dict__.setdefault("_cache_sizes", {})
+        sizes[variant_id] = len(raw)
+        while len(self._cache) >= VARIANTS_KEPT and (  # one choice goes back and forth between a few variants
+                sum(sizes.get(key, 0) for key in self._cache) + len(raw) > VARIANT_BYTES_KEPT):
+            sizes.pop(next(iter(self._cache)), None)
             self._cache.pop(next(iter(self._cache)))
         self._cache[variant_id] = data
         return data
