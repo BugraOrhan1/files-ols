@@ -1476,12 +1476,52 @@ ORIGINALS_KEPT = 48  # library originals kept unpacked (4-8 MB each): the same n
 #                      example and every choice of a file
 
 
+SIEVE_AFTER = 64          # searches in one original before it gets a sieve (building one costs about that many)
+SIEVE_BITS = 24           # 16 MB per original: which 8-byte pieces stand somewhere in it (by a hash of them)
+SIEVES_KEPT = 64
+_SIEVE_MUL = 0x9E3779B97F4A7C15
+_SIEVES: dict[tuple[str, str], bytes] = {}
+_SIEVE_ASKED: dict[tuple[str, str], int] = {}
+
+
+def _sieve(other: bytes) -> bytes:
+    """One byte per hash value: 1 when an 8-byte piece of ``other`` (at any place) has that hash."""
+
+    words = _np.empty(len(other) - 7, dtype=_np.uint64)
+    for lead in range(8):
+        words[lead::8] = _np.frombuffer(other, dtype="<u8", offset=lead, count=(len(other) - lead) // 8)
+    words *= _np.uint64(_SIEVE_MUL)
+    words >>= _np.uint64(64 - SIEVE_BITS)
+    seen = _np.zeros(1 << SIEVE_BITS, dtype=_np.uint8)
+    seen[words] = 1
+    return seen.tobytes()
+
+
 def in_original(root: Path | str, sha: str, other: bytes, window: bytes, at: int | None = None) -> bool:
     """``window in other`` for a library original: at the place given first (related software mostly has it
-    there), then searched. (A word index per original was measured on 5 Dec 2026: no gain, 2 GB more.)"""
+    there), then searched. An original that is asked often gets a sieve of its 8-byte pieces: a window with a
+    piece that stands nowhere in it is not there, without searching (measured 5 Dec 2026 on the slowest car
+    of the weekend run: 302,563 searches took 419 of its 547 s; the answer is the same)."""
 
     if at is not None and other[at:at + len(window)] == window:
         return True
+    size = len(window)
+    if _np is not None and size >= 8 and len(other) >= 4096:
+        key = (str(root), sha)
+        sieve = _SIEVES.get(key)
+        if sieve is None:
+            asked = _SIEVE_ASKED[key] = _SIEVE_ASKED.get(key, 0) + 1
+            if asked >= SIEVE_AFTER:
+                while len(_SIEVES) >= SIEVES_KEPT:
+                    _SIEVES.pop(next(iter(_SIEVES)), None)
+                sieve = _SIEVES[key] = _sieve(other)
+                if len(_SIEVE_ASKED) > 4096:
+                    _SIEVE_ASKED.clear()
+        if sieve is not None:
+            for lead in (0, size - 8, (size - 8) // 2):
+                word = int.from_bytes(window[lead:lead + 8], "little")
+                if not sieve[((word * _SIEVE_MUL) & 0xFFFFFFFFFFFFFFFF) >> (64 - SIEVE_BITS)]:
+                    return False
     return window in other
 
 
