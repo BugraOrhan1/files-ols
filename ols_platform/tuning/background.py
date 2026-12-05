@@ -290,6 +290,13 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
                     derive_all(root, progress=status.say, stop=stop.is_set)
                 except Exception as exc:
                     status.say(f"Afleiden uit combinaties overgeslagen: {exc}")
+            if (round_no == 1 or new_pairs) and not stop.is_set():
+                from . import identdb
+
+                try:  # hardware and software numbers of everything new (never fails the update)
+                    identdb.update(root, workers=workers or 4, progress=status.say, stop=stop.is_set)
+                except Exception as exc:
+                    status.say(f"Herkenningsdatabase overgeslagen: {exc}")
             if round_no == 1 or new_pairs or stop.is_set():
                 publish("gestopt – wat al gescand is" if stop.is_set() else "klaar")
             else:

@@ -106,6 +106,10 @@ def build_parser() -> argparse.ArgumentParser:
     drv = sub.add_parser("derive", help="Losse tunings afleiden uit combinaties (Vmax uit Stage 1 + Vmax) en "
                          "daarna het pakket opnieuw leren.")
     drv.add_argument("--no-train", action="store_true", help="Alleen afleiden, het pakket niet opnieuw leren.")
+    idb = sub.add_parser("recognition", help="Herkenningsdatabase (hardware- en softwarenummers) bijwerken en "
+                         "samenvatten, of een bestand herkennen.")
+    idb.add_argument("file", type=Path, nargs="?", help="Een BIN om te herkennen (zonder: bijwerken en samenvatten).")
+    idb.add_argument("--workers", type=int, default=6)
     sub.add_parser("packages", help="Toon pakketten.")
     sub.add_parser("rollback", help="Activeer de vorige pakketversie.")
     inst = sub.add_parser("install-package")
@@ -198,6 +202,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command in ("explain", "review", "relations", "fingerprint-index", "evaluate-matching"):
         return _evidence_command(args, store)
+    if args.command == "recognition":
+        from . import identdb
+
+        if args.file is not None:
+            print(chr(10).join(identdb.lines(identdb.recognise(store.root, args.file.read_bytes()))), flush=True)
+            return 0
+        print(json.dumps(identdb.update(store.root, workers=args.workers, progress=lambda m: print(m, flush=True)),
+                         ensure_ascii=False), flush=True)
+        print(json.dumps(identdb.summary(store.root), ensure_ascii=False, indent=1)[:6000], flush=True)
+        return 0
     if args.command == "derive":
         from .derive import derive_all
         from .library import Library

@@ -63,6 +63,13 @@ CREATE TABLE IF NOT EXISTS runs (
     status TEXT NOT NULL,
     stats TEXT
 );
+CREATE INDEX IF NOT EXISTS pairs_original ON pairs(original_sha256);
+CREATE INDEX IF NOT EXISTS pairs_project ON pairs(project_sha256);
+CREATE INDEX IF NOT EXISTS pairs_tuned ON pairs(tuned_sha256);
+CREATE INDEX IF NOT EXISTS pairs_family_profile ON pairs(family_key, profile);
+CREATE INDEX IF NOT EXISTS pairs_profile ON pairs(profile, original_sha256);
+CREATE INDEX IF NOT EXISTS files_sha ON files(sha256);
+CREATE INDEX IF NOT EXISTS files_status ON files(status, source);
 """
 
 DONE_STATES = ("parsed_no_pairs", "parsed_with_pairs", "rejected", "too_large")
@@ -607,6 +614,7 @@ class Library:
         for column in ("variant_key", "project_name", "tuned_version_name"):
             if column not in columns:
                 self.db.execute(f"ALTER TABLE pairs ADD COLUMN {column} TEXT")
+        self.db.execute("CREATE INDEX IF NOT EXISTS pairs_variant ON pairs(variant_key)")
         file_columns = {row[1] for row in self.db.execute("PRAGMA table_info(files)")}
         if "scan_version" not in file_columns:
             self.db.execute("ALTER TABLE files ADD COLUMN scan_version INTEGER NOT NULL DEFAULT 1")
