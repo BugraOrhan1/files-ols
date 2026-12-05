@@ -83,6 +83,17 @@ class IdentDbTests(unittest.TestCase):
         found = identdb.recognise(self.root, b"\x12" * 1000)
         self.assertEqual((found["status"], found["tunings"]), (identdb.UNVERIFIED, []))
 
+    def test_another_control_unit_without_any_tune_is_incompatible(self):
+        """Weekend measurement, 5 Dec 2026: airbags, radios and empty reads were 'not recognised'. With a tune of
+        it in the library a file is never called incompatible."""
+
+        airbag = bytes(range(1, 251)) * 4 + b"Airbag VW21  J234" + bytes(range(1, 251)) * 4
+        found = identdb.recognise(self.root, airbag)
+        self.assertEqual(found["status"], identdb.INCOMPATIBLE)
+        self.assertIn("airbag", found["why"])
+        self.assertEqual(identdb.recognise(self.root, bytes([255]) * 5000)["status"], identdb.INCOMPATIBLE)
+        self.assertEqual(identdb.recognise(self.root, self.known)["status"], identdb.VERIFIED)  # it has tunes
+
 
 if __name__ == "__main__":
     unittest.main()

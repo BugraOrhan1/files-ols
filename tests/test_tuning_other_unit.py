@@ -12,7 +12,7 @@ class OtherUnitTests(unittest.TestCase):
         self.assertIn("airbag", kind_of(body + b"Airbag VW21  J234" + body))
         self.assertIn("parkeerhulp", kind_of(body + b"8P0919475N PARKHILFE 8K" + body))
         self.assertIn("radio", kind_of(body + b"Lautst\x00Volume\x00Geen cd." + body))
-        self.assertIn("ZF-automaat", kind_of(body + b"ZFSWINFO" + body))
+        self.assertIsNone(kind_of(body + b"ZFSWINFO" + body))  # a gearbox can be tuned: not named here
         self.assertIn("leeg", kind_of(b"\xff" * 100000 + b"8P0920931F"))
         self.assertIn("leeg", kind_of(b""))
 

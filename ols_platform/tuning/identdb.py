@@ -453,6 +453,13 @@ def recognise(root: Path | str, data: bytes, damos_items: list[dict[str, Any]] |
                 out["damos_file"] = row["damos"]  # EPK found in this original when the damos were learned
     finally:
         db.close()
+    if not out["tunings"] and not out.get("related_tunings"):
+        from .other_unit import kind_of
+
+        kind = kind_of(data)
+        if kind:  # another control unit or an empty read, and no tune of it anywhere in the library
+            out.update(status=INCOMPATIBLE, why=f"Dit bestand is geen motor-ECU maar {kind}. "
+                                                "Daar maakt de app geen tuning voor.")
     if damos_items:
         from . import damos as D
 

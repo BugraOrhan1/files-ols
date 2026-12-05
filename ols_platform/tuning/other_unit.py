@@ -1,7 +1,8 @@
 """Files that are no engine ECU.
 
 Weekend measurement, 5 Dec 2026: of 17 originals whose ECU was 'not recognised', most were another control
-unit of the car (airbag, radio, parking aid, tyre pressure, a ZF gearbox) or an empty read. The app told the
+unit of the car (airbag, radio, parking aid, tyre pressure) or an empty read. A gearbox is not named here:
+the library holds real tunes of ZF and DSG units (measured: a 6HP original with Stage 1). The app told the
 user to add projects of 'this ECU'; it now says what the file is. Only asked after the ECU was not recognised,
 and only on text the unit itself carries.
 """
@@ -15,7 +16,6 @@ _MARKS = (
     ("een airbag-regeleenheid", (b"SideSensor_D", b"FrontSenso")),
     ("een parkeerhulp-regeleenheid", (b"PARKHILFE",)),
     ("een bandenspanning-/instrumentenregeleenheid", (b"Reifen-Satz",)),
-    ("de regeleenheid van een ZF-automaat", (b"ZFSWINFO",)),
 )
 
 

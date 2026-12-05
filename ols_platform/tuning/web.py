@@ -682,7 +682,7 @@ $("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(tru
   await checkAll(j);}
  catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
 function showKnown(k){const box=$("known");if(!k){box.style.display="none";return;}
- const color={"VERIFIED 100%":"#166534","PARTIAL":"#b45309","UNVERIFIED":"#991b1b"}[k.status]||"#334155";
+ const color={"VERIFIED 100%":"#166534","PARTIAL":"#b45309","UNVERIFIED":"#991b1b","INCOMPATIBLE":"#7f1d1d"}[k.status]||"#334155";
  const rows=[["Merk",k.brand],["Model",[k.vehicle,k.model].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" · ")],
   ["Bouwjaar",k.year],["Motor",[k.engine,k.power,k.fuel].filter(Boolean).join(" · ")],["Versnellingsbak",k.gearbox],
   ["ECU",[k.ecu_manufacturer,k.ecu_type].filter(Boolean).join(" ")],["Hardwarenummer",[k.hw_number,k.hw_code].filter(Boolean).join(" / ")],
