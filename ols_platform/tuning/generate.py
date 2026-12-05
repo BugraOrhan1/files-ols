@@ -715,7 +715,12 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         + ", ".join(f"{n} {how}" for how, n in sorted(how_counts.items())) + ").",
     ]
     notes.insert(0, "STATUS " + STATUS_TEXT[status])
-    if donor.get("car_proven"):
+    # byte for byte the file that drove on the car: the strongest proof there is, whatever the example's match
+    car_exact = bool(donor.get("car_proven")) and donor.get("car_proven_output") == outcome["output_sha256"]
+    if car_exact:
+        notes.insert(0, "OP DE AUTO BEWEZEN, 100%: dit is byte voor byte het bestand dat op deze auto goed reed. "
+                        + donor["car_proven"])
+    elif donor.get("car_proven"):
         notes.insert(1, "OP DE AUTO BEWEZEN: " + donor["car_proven"])
     if outcome.get("attested") and outcome.get("attested_against_donor"):
         count, projects = outcome["attested"]
@@ -787,6 +792,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
                   "identity_confirmed": donor.get("identity_confirmed"),
                   "same_offset": round(donor.get("same_offset_similarity", donor["similarity"]), 4),
                   "verification": status, "car_proven": bool(donor.get("car_proven")),
+                  "car_proven_exact": car_exact,
                   "version_name": pair.get("tuned_version_name") or ""},
         evidence_level="DONOR_TRANSFER", integrity=_integrity(family, contracts), notes=notes,
     )

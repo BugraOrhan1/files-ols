@@ -56,13 +56,17 @@ def proven(root: Path | str | None) -> dict[str, dict[str, str]]:
         return {}
 
 
-def set_proven(root: Path | str, input_sha256: str, donor_original: str, note: str) -> None:
+def set_proven(root: Path | str, input_sha256: str, donor_original: str, note: str,
+               output_sha256: str | None = None) -> None:
+    """``output_sha256``: the very file that drove; a made tune equal to it is shown as proven on the car."""
+
     path = Path(root) / REJECTED_FILE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
-    data.setdefault("proven", {})[input_sha256] = {"donor_original": donor_original, "note": note}
+    data.setdefault("proven", {})[input_sha256] = {"donor_original": donor_original, "note": note} | (
+        {"output_sha256": output_sha256} if output_sha256 else {})
     tmp = path.with_suffix(".nieuw")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(path)

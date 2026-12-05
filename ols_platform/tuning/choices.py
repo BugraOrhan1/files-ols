@@ -121,6 +121,8 @@ def match_text(result) -> str:
         return "NIET GEVERIFIEERD – op kaartnaam (damos)"
     if status == UNVERIFIED:
         return "NIET GEVERIFIEERD (TEST)"
+    if identity.get("car_proven_exact"):  # the user, 5 Dec 2026: the tune that drove perfectly must not show less
+        return "100% OP DE AUTO BEWEZEN" + (f" (voorbeeld {percent}% gelijk)" if percent is not None else "")
     if percent is None:
         return ""
     if status == PARTIAL:

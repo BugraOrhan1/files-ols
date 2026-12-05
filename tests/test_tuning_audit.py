@@ -67,6 +67,8 @@ class RejectListTests(unittest.TestCase):
             audit.set_proven(root, "file-sha", "donor-sha", "reed perfect")
             self.assertEqual(audit.proven(root)["file-sha"]["donor_original"], "donor-sha")
             self.assertEqual(set(audit.rejected(root)), {"abc", "def"})  # the list is kept
+            audit.set_proven(root, "file-sha", "donor-sha", "reed perfect", "tuned-sha")
+            self.assertEqual(audit.proven(root)["file-sha"]["output_sha256"], "tuned-sha")
         self.assertEqual(audit.rejected(None), {})
 
 

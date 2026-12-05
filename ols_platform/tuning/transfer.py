@@ -1813,7 +1813,8 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
 
         known_good = proven(maps_root).get(hashlib.sha256(data).hexdigest())
         if known_good:
-            first = [dict(d, car_proven=known_good.get("note", "")) for d in donors
+            first = [dict(d, car_proven=known_good.get("note", ""), car_proven_output=known_good.get("output_sha256"))
+                     for d in donors
                      if d["original_sha256"] == known_good.get("donor_original")]
             donors = first + [d for d in donors if d["original_sha256"] != known_good.get("donor_original")]
     best = None

@@ -111,6 +111,19 @@ class ShownLabelTests(unittest.TestCase):
         R.evidence_level, R.identity = "TEST", {}
         self.assertEqual(C.shown_label("Vmax (TEST)", R()), "Vmax (TEST) – NIET GEVERIFIEERD (TEST)")
 
+    def test_the_file_that_drove_on_the_car_is_shown_as_proven(self):
+        """The user, 5 Dec 2026: the BMW G20 tune that drove perfectly showed 'GEDEELTELIJK 81%'. Only the very
+        bytes that drove count: the same example giving other bytes stays partial."""
+
+        class R:
+            evidence_level, changes = "DONOR_TRANSFER", []
+            notes = ["109 van 109 wijzigingen geplaatst (109 verschoven)."]
+            identity = {"similarity": 0.818, "verification": "PARTIAL", "car_proven": True, "car_proven_exact": True}
+
+        self.assertEqual(C.shown_label("Stage 1", R()), "Stage 1 – 100% OP DE AUTO BEWEZEN (voorbeeld 81% gelijk)")
+        R.identity = dict(R.identity, car_proven_exact=False)
+        self.assertEqual(C.shown_label("Stage 1", R()), "Stage 1 – GEDEELTELIJK 81% – andere software")
+
     def test_another_software_is_never_shown_as_100(self):
         """The user, 5 Dec 2026: a 97% match is never 100%; a BMW tune from other software showed 100% and
         the car did not drive."""
