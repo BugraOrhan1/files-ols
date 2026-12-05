@@ -57,9 +57,12 @@ class MessageTests(unittest.TestCase):
 
         package = Package(families=[{"ecu_type": f"ECU{i}", "family_key": f"ECU{i}|1"} for i in range(6000)])
         with self.assertRaises(GenerationRejected) as ctx:
-            _select_variant(package, bytes(100_000))
+            _select_variant(package, bytes(range(1, 251)) * 400)
         self.assertEqual(ctx.exception.code, "ecu_not_recognized")
         self.assertIn("6000 ECU-typen", ctx.exception.message)
+        with self.assertRaises(GenerationRejected) as empty:  # an empty read is named as that
+            _select_variant(package, bytes(100_000))
+        self.assertIn("leeg bestand", empty.exception.message)
         self.assertLess(len(ctx.exception.message), 400)
 
 

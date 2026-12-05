@@ -120,6 +120,13 @@ def _select_variant_now(package, data: bytes) -> tuple[dict, dict, dict]:
         _, _, family, variant, result = full[0]
         return family, variant, result
     if not recognized:
+        from .other_unit import kind_of
+
+        kind = kind_of(data)
+        if kind:  # another control unit of the car, or an empty read: no projects of 'this ECU' will help
+            raise GenerationRejected(
+                "ecu_not_recognized",
+                f"Dit bestand is geen motor-ECU maar {kind}. Daar maakt de app geen tuning voor.")
         known = len({f["ecu_type"] or f["family_key"] for f in package["families"]})
         raise GenerationRejected(
             "ecu_not_recognized",
