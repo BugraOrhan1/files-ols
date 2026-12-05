@@ -598,12 +598,13 @@ class TunerApp:
         threading.Thread(target=work, daemon=True).start()
 
     def damos_folders(self) -> list[Path]:
-        """Folders with damos (A2L): the setting, else the library's own 'damos' folder and D:\\bnu_damos."""
+        """Folders with damos (A2L): the setting, else the library's own 'damos' folder and bnu_damos on the library's drive (else D:)."""
 
         chosen = self.settings.data.get("damos_dirs")
         if chosen:
             return [Path(x) for x in chosen]
-        return [self.store.root / "damos", Path("D:/bnu_damos")]
+        own = Path(self.store.root.anchor) / "bnu_damos"  # next to the library, on the same drive
+        return [self.store.root / "damos", own if own.is_dir() else Path("D:/bnu_damos")]
 
     def _preparing(self, _result, _error) -> None:
         self.package_var.set("Bibliotheek wordt voorbereid (eenmalig per versie)…")
