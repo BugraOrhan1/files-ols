@@ -613,6 +613,14 @@ class TunerApp:
         self._apply_package(package, error)
         if package is not None and error is None:
             self.pool.start(package["package_id"])  # the workers load this version too, in the background
+            if not self.synchronous:
+                from .background import resume_if_asked
+
+                try:
+                    if resume_if_asked(self.store.root):
+                        self.log.info("Blijven oefenen hervat (was gestopt voor de werkdag)")
+                except OSError:
+                    pass
 
     def _apply_package(self, package, exc) -> None:
         if exc is not None:

@@ -24,6 +24,7 @@ from .fileio import read_json, write_json
 
 STATUS_FILE = "library_status.json"
 STOP_FILE = "library.stop"
+RESUME_FILE = "library.resume"  # stopped for a working day: the next start of the app goes on
 LOG_FILE = "library_worker.log"
 HEARTBEAT_SECONDS = 3
 STALE_AFTER = 45
@@ -44,9 +45,26 @@ def read_status(root: Path) -> dict[str, Any]:
     return status
 
 
-def request_stop(root: Path) -> None:
+def request_stop(root: Path, resume: bool = False) -> None:
+    """Ask the worker to stop. With ``resume`` the next start of the app starts 'keep practising' again;
+    a stop without it (the Stop button) also withdraws such a promise: the user's stop is final."""
+
     root.mkdir(parents=True, exist_ok=True)
+    if resume:
+        (root / RESUME_FILE).write_text(_now(), encoding="utf-8")
+    else:
+        (root / RESUME_FILE).unlink(missing_ok=True)
     (root / STOP_FILE).write_text(_now(), encoding="utf-8")
+
+
+def resume_if_asked(root: Path) -> bool:
+    """At the start of the app: go on practising when it was stopped with ``resume``. Once."""
+
+    marker = root / RESUME_FILE
+    if not marker.exists() or read_status(root)["running"]:
+        return False
+    marker.unlink(missing_ok=True)
+    return start_background(root, "continuous")
 
 
 def worker_command(root: Path, mode: str = "update") -> list[str]:
