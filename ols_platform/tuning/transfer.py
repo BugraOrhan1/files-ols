@@ -513,7 +513,6 @@ def transfer_profiles(package, data: bytes, hint: str = "", min_similarity: floa
     return profiles, donors
 
 
-_WORDS: tuple[bytes, set[int]] | None = None  # (the last file itself, its 8-byte words at every 4th offset)
 
 
 def _absent(data: bytes, pattern: bytes) -> bool:
@@ -524,42 +523,141 @@ def _absent(data: bytes, pattern: bytes) -> bool:
     words is in the file's word set, there is no occurrence. One set lookup
     instead of searching megabytes (thousands of searches per donor)."""
 
-    global _WORDS
     if len(pattern) < 11 or len(data) < 0x10000:
         return False
-    # Kept by reference, not by id(): a freed file's id is reused by the next one.
-    if _WORDS is None or _WORDS[0] is not data:
-        words: set[int] = set()
+    memo = _file_memo(data)  # per file content, for the last few files: a tuned file and its factory file alternate
+    words = memo.get("words")
+    if words is None:
+        words = memo["words"] = _aligned_words(data)
+    return _absent_in(words, pattern)
+
+
+def _aligned_words(data: bytes) -> set[int]:
+    """Every 8-byte word of ``data`` that starts at a multiple of 4."""
+
+    words: set[int] = set()
+    for start in (0, 4):
+        run = array("Q")
+        run.frombytes(data[start:start + (len(data) - start) // 8 * 8])
+        words.update(run)
+    return words
+
+
+def _absent_in(words: set[int], pattern: bytes) -> bool:
+    """True when ``pattern`` (11+ bytes) cannot stand in the file whose aligned words are ``words``.
+
+    An occurrence at p puts every window of the pattern that starts at a multiple of 4 in the file in the
+    set. So for each of the four alignments of p, all its windows must be there; one missing rules it out.
+    (Looking at the first window only left 150,000 full searches of 4 MB for one TEST, 5 Dec 2026.)"""
+
+    view, last = memoryview(pattern), len(pattern) - 8
+    for first in range(4):
+        j = first
+        while j <= last:
+            if int.from_bytes(view[j:j + 8], "little") not in words:
+                break
+            j += 4
+        else:
+            return False
+    return True
+
+
+WORD_HITS = 48  # a word that stands in more places than this (fills, zeros) is not used to look a pattern up
+
+
+def _word_places(data: bytes) -> tuple[dict[int, int], dict[int, list[int]]]:
+    """Where every 8-byte word that starts at a multiple of 4 stands: its first place, and the further places
+    of a word that stands more than once (at most WORD_HITS + 1 of them). Made once per file."""
+
+    memo = _file_memo(data)
+    places = memo.get("places")
+    if places is None:
+        first: dict[int, int] = {}
+        more: dict[int, list[int]] = {}
         for start in (0, 4):
             run = array("Q")
             run.frombytes(data[start:start + (len(data) - start) // 8 * 8])
-            words.update(run)
-        _WORDS = (data, words)
-    words = _WORDS[1]
-    view = memoryview(pattern)
-    return not any(int.from_bytes(view[j:j + 8], "little") in words for j in range(4))
+            position = start
+            for word in run:
+                if word in first:
+                    rest = more.get(word)
+                    if rest is None:
+                        more[word] = [position]
+                    elif len(rest) <= WORD_HITS:
+                        rest.append(position)
+                else:
+                    first[word] = position
+                position += 8
+        places = memo["places"] = (first, more)
+    return places
+
+
+def _occurrences(data: bytes, pattern: bytes) -> list[int] | None:
+    """Every place ``pattern`` (11+ bytes) stands in ``data``, in order, without searching the file; None
+    when that cannot be told this way (every word of the pattern is a common one: the caller searches).
+
+    An occurrence at p holds, for the alignment of p, each window of the pattern at a multiple of 4 in the
+    file. Per alignment the rarest such window gives the few places to compare."""
+
+    first, more = _word_places(data)
+    view, last, size = memoryview(pattern), len(pattern) - 8, len(pattern)
+    hits: list[int] = []
+    for lead in range(4):
+        best: tuple[int, int, int] | None = None  # (count, offset in the pattern, word)
+        j = lead
+        while j <= last:
+            word = int.from_bytes(view[j:j + 8], "little")
+            if word not in first:
+                best = (0, j, word)
+                break
+            count = 1 + len(more.get(word, ()))
+            if best is None or count < best[0]:
+                best = (count, j, word)
+                if count == 1:
+                    break
+            j += 4
+        if best is None or best[0] == 0:
+            continue
+        count, j, word = best
+        if count > WORD_HITS:
+            return None
+        for position in (first[word], *more.get(word, ())):
+            at = position - j
+            if at >= 0 and at % 4 == (4 - lead) % 4 and data[at:at + size] == pattern:
+                hits.append(at)
+    hits.sort()
+    return hits
 
 
 def _unique(data: bytes, pattern: bytes, near: int | None = None) -> int | None:
     if len(pattern) < 8 or _absent(data, pattern):
         return None
-    first = data.find(pattern)
-    if first < 0:
-        return None
-    if data.find(pattern, first + 1) >= 0:
+    hits = _occurrences(data, pattern) if len(pattern) >= 11 and len(data) >= 0x10000 else None
+    if hits is None:  # short pattern, small file or common words only: search the file
+        first = data.find(pattern)
+        if first < 0:
+            return None
+        if data.find(pattern, first + 1) < 0:
+            return first
         if near is None:
             return None
-        # several hits: accept the one closest to the expected place if it is clearly closest
         hits = []
         pos = first
         while pos >= 0 and len(hits) < 50:
             hits.append(pos)
             pos = data.find(pattern, pos + 1)
-        hits.sort(key=lambda p: abs(p - near))
-        if len(hits) > 1 and abs(hits[0] - near) * 4 >= abs(hits[1] - near):
-            return None
+    if not hits:
+        return None
+    if len(hits) == 1:
         return hits[0]
-    return first
+    if near is None:
+        return None
+    # several hits: accept the one closest to the expected place if it is clearly closest
+    hits = hits[:50]
+    hits.sort(key=lambda p: abs(p - near))
+    if abs(hits[0] - near) * 4 >= abs(hits[1] - near):
+        return None
+    return hits[0]
 
 
 def _endian(orig: bytes) -> str:
@@ -1008,15 +1106,61 @@ def place_by_maps(data: bytes, output: bytearray, placed: list[dict[str, Any]], 
     return output, placed, open_items + kept
 
 
-def tuned_presence(data: bytes, edits: list[list[Any]]) -> tuple[float, int]:
+PLACED_KEPT = 400  # placements kept per file (one choice asks for the same example several times)
+
+
+def edits_key(donor: dict[str, Any], pair: dict[str, Any]) -> tuple | None:
+    """What names the edits of a library example, or None when it has no name of its own."""
+
+    edits = pair.get("edits") or []
+    name = pair.get("pair_id") or pair.get("tuned_sha256")
+    if not name or not edits:
+        return None
+    return (donor.get("variant_id"), donor.get("original_sha256"), name, len(edits), edits[0][0], edits[-1][0],
+            edits[0][2][:32], edits[-1][2][:32])
+
+
+def place_edits_once(data: bytes, edits: list[list[Any]], key: tuple | None, exact_only: bool = False,
+                     wider: bool = True) -> tuple[bytearray, list[dict[str, Any]], list[dict[str, Any]]]:
+    """:func:`place_edits`, worked out once per file and example (``key`` from :func:`edits_key`).
+
+    Kept as the bytes written per placed change; a placement that cannot be rebuilt from those exactly is
+    not kept. Every asker gets its own output and lists."""
+
+    if key is None:
+        return place_edits(data, edits, exact_only=exact_only, wider=wider)
+    memo = _file_memo(data).setdefault("placed", {})
+    held = memo.get((key, exact_only, wider))
+    if held is None:
+        output, placed, missing = place_edits(data, edits, exact_only=exact_only, wider=wider)
+        writes = [(p["start"], bytes(output[p["start"]:p["end"]])) for p in placed]
+        again = bytearray(data)
+        for start, new in writes:
+            again[start:start + len(new)] = new
+        if again == output and len(memo) < PLACED_KEPT:
+            memo[(key, exact_only, wider)] = (writes, [dict(p) for p in placed], [dict(m) for m in missing])
+        return output, placed, missing
+    writes, placed, missing = held
+    output = bytearray(data)
+    for start, new in writes:
+        output[start:start + len(new)] = new
+    return output, [dict(p) for p in placed], [dict(m) for m in missing]
+
+
+def tuned_presence(data: bytes, edits: list[list[Any]], key: tuple | None = None) -> tuple[float, int]:
     """(fraction of donor edits already present, number of present edits of
     at least 8 bytes). Found with the same anchoring as placement."""
 
     if not edits:
         return 0.0, 0
+    memo = _file_memo(data).setdefault("presence", {}) if key is not None else None
+    if memo is not None and key in memo:
+        return memo[key]
     swapped = [[e[0], e[2], e[1], *e[3:]] for e in edits if e[1] != e[2]]
     _out, placed, _missing = place_edits(data, swapped, exact_only=True)
     large = sum(1 for p in placed if p["end"] - p["start"] >= 8)
+    if memo is not None and len(memo) < 4 * PLACED_KEPT:
+        memo[key] = (len(placed) / len(edits), large)
     return len(placed) / len(edits), large
 
 
@@ -1280,6 +1424,34 @@ def toward_regions(data: bytes, edits: list[list[Any]], placed: list[dict[str, A
     return sorted(out)
 
 
+_ORIGINALS: dict[tuple[str, str], bytes] = {}
+ORIGINALS_KEPT = 48  # library originals kept unpacked (4-8 MB each): the same neighbours are asked for every
+#                      example and every choice of a file
+
+
+def in_original(root: Path | str, sha: str, other: bytes, window: bytes, at: int | None = None) -> bool:
+    """``window in other`` for a library original: at the place given first (related software mostly has it
+    there), then searched. (A word index per original was measured on 5 Dec 2026: no gain, 2 GB more.)"""
+
+    if at is not None and other[at:at + len(window)] == window:
+        return True
+    return window in other
+
+
+def library_original(root: Path | str, sha: str) -> bytes:
+    """A stored library original, unpacked; raises OSError when it is not there."""
+
+    import gzip
+
+    held = _ORIGINALS.get((str(root), sha))
+    if held is None:
+        held = gzip.decompress((Path(root) / "originals" / f"{sha}.bin.gz").read_bytes())
+        while len(_ORIGINALS) >= ORIGINALS_KEPT:
+            _ORIGINALS.pop(next(iter(_ORIGINALS)), None)
+        _ORIGINALS[(str(root), sha)] = held
+    return held
+
+
 def stock_attested(package, data: bytes, regions: list[tuple[int, int]],
                    skip: set[str]) -> tuple[bool, list[str]]:
     """(True, projects) when the bytes of ``data`` at every region occur byte for byte in at least
@@ -1291,10 +1463,11 @@ def stock_attested(package, data: bytes, regions: list[tuple[int, int]],
     root = store_root_of(package)
     if root is None or not regions:
         return False, []
-    windows = []
+    windows, at = [], []
     for start, end in regions:
         pad = max(0, (ATTEST_BYTES - (end - start) + 1) // 2)
         windows.append(data[max(0, start - pad):end + pad])
+        at.append(max(0, start - pad))
     counts = [0] * len(windows)
     projects: list[str] = []
     seen_projects: set[str] = set()
@@ -1303,14 +1476,15 @@ def stock_attested(package, data: bytes, regions: list[tuple[int, int]],
         if sha in skip or project in seen_projects:
             continue
         try:
-            other = gzip.decompress((Path(root) / "originals" / f"{sha}.bin.gz").read_bytes())
-        except OSError:
+            other = library_original(root, sha)
+        except (OSError, EOFError):
             continue
         if other == data:
             continue
         hit = False
         for i, window in enumerate(windows):
-            if counts[i] < ATTEST_ORIGINALS and window in other:
+            # related software mostly has it at the same place: looked at first, then anywhere
+            if counts[i] < ATTEST_ORIGINALS and in_original(root, sha, other, window, at[i]):
                 counts[i] += 1
                 hit = True
         if hit:
@@ -1344,9 +1518,10 @@ def stock_against_donor(package, data: bytes, places: list[tuple[int, int, int]]
     if root is None or not places:
         return False, []
     try:
-        theirs = gzip.decompress((Path(root) / "originals" / f"{donor_sha}.bin.gz").read_bytes())
-    except OSError:
+        theirs = library_original(root, donor_sha)
+    except (OSError, EOFError):
         return False, []
+    at = []
     windows = []  # per place: this file's bytes, the donor's in its surroundings, the donor's in this file's
     for start, end, donor_start in places:
         size = end - start
@@ -1354,6 +1529,7 @@ def stock_against_donor(package, data: bytes, places: list[tuple[int, int, int]]
             return False, []
         pad = max(0, (ATTEST_BYTES - size + 1) // 2)
         lo = max(0, start - pad)
+        at.append(lo)
         windows.append((data[lo:end + pad], theirs[max(0, donor_start - pad):donor_start + size + pad],
                         data[lo:start] + theirs[donor_start:donor_start + size] + data[end:end + pad]))
     others = [d for d in rank_donors(package, data, "", None, ATTEST_FLOOR)[:ATTEST_CHECKED]
@@ -1362,18 +1538,19 @@ def stock_against_donor(package, data: bytes, places: list[tuple[int, int, int]]
     against = [0] * len(windows)
     projects: list[str] = []
     for done, other_donor in enumerate(others, 1):
+        sha = other_donor["original_sha256"]
         try:
-            other = gzip.decompress((Path(root) / "originals" / f"{other_donor['original_sha256']}.bin.gz").read_bytes())
-        except OSError:
+            other = library_original(root, sha)
+        except (OSError, EOFError):
             continue
         if other == data:
             continue
         hit = False
         for i, (ours, own, overlay) in enumerate(windows):
-            if ours in other:
+            if in_original(root, sha, other, ours, at[i]):
                 mine[i] += 1
                 hit = True
-            if own in other or overlay in other:
+            if in_original(root, sha, other, own) or in_original(root, sha, other, overlay, at[i]):
                 against[i] += 1
         if hit:
             project = other_donor.get("project") or other_donor["original_sha256"][:12]
@@ -1615,13 +1792,14 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
         work += len(pair["edits"])
         attested = None  # (places, projects): factory values of related software, proven by other originals
         against_donor = False  # ... of this software: its nearest originals hold this file's bytes, not the donor's
-        fraction, _large = tuned_presence(data, pair["edits"])
+        named = edits_key(donor, pair)
+        fraction, _large = tuned_presence(data, pair["edits"], named)
         decides = rank == 0 or best is None
         if decides and fraction >= 0.5:
             return {"status": "failed", "code": "already_tuned",
                     "reason": f"Dit bestand bevat al de wijzigingen van {pair.get('tuned_version_name') or profile} "
                               f"(zoals in project {pair.get('project_name', '')}). Open het originele bestand."}
-        output, placed, missing = place_edits(data, pair["edits"], wider=uses_map_knowledge(profile))
+        output, placed, missing = place_edits_once(data, pair["edits"], named, wider=uses_map_knowledge(profile))
         if missing and not donor.get("exact_required") and uses_map_knowledge(profile):
             records = load_records(maps_root, donor["original_sha256"], pair.get("tuned_sha256", ""))
             if records:

@@ -311,6 +311,8 @@ class _CompressedBlobs:
         return self[key] if key in self._where else default
 
 
+VARIANTS_KEPT = 4  # unpacked variants kept in memory (was one: 93 loads for one choice, 5 Dec 2026)
+
 class Package:
     """A loaded package: manifest in memory, variant files on demand."""
 
@@ -397,7 +399,9 @@ class Package:
                 for profile, pairs in data.get("known_pairs", {}).items():
                     data["known_pairs"][profile] = [q for q in pairs if q.get("pair_id") not in bad
                                                     and q.get("tuned_sha256") not in bad]
-        self._cache = {variant_id: data}  # keep at most one variant in memory
+        while len(self._cache) >= VARIANTS_KEPT:  # one choice goes back and forth between a few variants
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[variant_id] = data
         return data
 
 
