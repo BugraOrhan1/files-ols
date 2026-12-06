@@ -119,6 +119,9 @@ def match_text(result) -> str:
 
     from .generate import PARTIAL, UNVERIFIED, verification_of
 
+    if getattr(result, "evidence_level", "") == "EXACT_OFF_REFERENCE":
+        return "100% byte-identieke OFF-referentie; werking niet gevalideerd"
+
     percent, _proof = match_info(result)
     status = verification_of(result)
     identity = getattr(result, "identity", None) or {}
@@ -289,6 +292,8 @@ def match_info(result) -> tuple[int | None, str]:
     from .generate import VERIFIED, verification_of
 
     level = getattr(result, "evidence_level", "")
+    if level == "EXACT_OFF_REFERENCE":
+        return _match_info(result)
     identity = getattr(result, "identity", None) or {}
     notes = getattr(result, "notes", None) or []
     if level not in ("EXACT", "KNOWN_PAIR", "MULTI_PROJECT") and verification_of(result) != VERIFIED             and not str(identity.get("variant", "")).startswith("damos:"):

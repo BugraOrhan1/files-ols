@@ -28,6 +28,9 @@ class OffReferenceTests(unittest.TestCase):
         from ols_platform.tuning.support import availability
         pair = pair_for('gpf_off')
         result = generate(pair.original, 'gpf_off', build_package([pair]))
+        from ols_platform.tuning.choices import match_info, match_text
+        self.assertEqual(match_info(result)[0], 100)
+        self.assertIn('werking niet gevalideerd', match_text(result))
         status = availability('gpf_off', result)
         self.assertEqual(status['status'], 'EXPORT_BLOCKED')
         self.assertTrue(status['reference_available'])
@@ -38,6 +41,13 @@ class OffReferenceTests(unittest.TestCase):
         self.assertEqual(availability('dpf_off', reason='Geen passend voorbeeld')['status'], 'UNSUPPORTED')
         self.assertEqual(availability('dpf_off', reason='Geen passend voorbeeld')['reason'], 'Geen passend voorbeeld')
         self.assertIsNone(availability('stage1', result))
+
+    def test_worker_cache_cannot_reuse_an_off_scope_check(self):
+        from ols_platform.tuning.workers import ChoicePool
+        pool = ChoicePool(Path('unused'), 1)
+        with patch.object(pool, 'ready', return_value=True):
+            self.assertIsNone(pool.ahead(b'input', 'dpf_off', 'pkg', {}, {}))
+            self.assertEqual(pool.make(b'input', 'dpf_off', 'pkg', {}, {}, lambda: 'fresh check'), 'fresh check')
 
     def test_six_functions_reproduce_complete_reference_only(self):
         for profile in REFERENCE_PROFILES:
@@ -175,6 +185,20 @@ class OffReferenceTests(unittest.TestCase):
             self.assertEqual(rows['dpf_off']['status'], 'UNSUPPORTED')
             self.assertEqual(report['input_sha256'], pair.record['original_sha256'])
             self.assertEqual(list(root.rglob('*.bin')), [source])
+
+    def test_cli_train_still_dispatches_after_derive_command_added(self):
+        import io
+        from contextlib import redirect_stdout
+        from ols_platform.tuning.__main__ import main
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch('ols_platform.tuning.__main__.Library') as library, redirect_stdout(io.StringIO()):
+                library.return_value.scan.return_value = {}
+                library.return_value.train.return_value = {}
+                library.return_value.pair_counts_by_source.return_value = {}
+                self.assertEqual(main(['--store', tmp, 'train', '--workers', '1']), 0)
+                library.return_value.scan.assert_called_once()
+                library.return_value.train.assert_called_once()
+                library.return_value.close.assert_called_once()
 
     def test_cli_default_filename_names_the_off_function(self):
         from ols_platform.tuning.__main__ import main

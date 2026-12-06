@@ -45,7 +45,7 @@ class ChoicesTests(unittest.TestCase):
         from ols_platform.tuning.choices import candidates
 
         found = [p for p, _l in candidates(["stage1", "pop_bang", "stage1+pop_bang"], [], ["vmax"], "EDC17C46|2097152")]
-        self.assertEqual(found, ["stage1", "stage1+vmax", "vmax"])
+        self.assertEqual([p for p in found if p not in OFF_PROFILES], ["stage1", "stage1+vmax", "vmax"])
         petrol = [p for p, _l in candidates(["stage1", "pop_bang"], [], ["vmax"], "MED17.5.5|2097152 MED17.5.5")]
         self.assertIn("pop_bang", petrol)
         self.assertIn("burble", petrol)

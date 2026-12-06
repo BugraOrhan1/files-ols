@@ -255,7 +255,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "derive":
         from .derive import derive_all
-        from .library import Library
 
         made = derive_all(store.root, progress=lambda m: print(m, flush=True))
         if args.no_train or not made:

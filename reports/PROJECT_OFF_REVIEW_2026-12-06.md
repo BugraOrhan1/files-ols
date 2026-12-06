@@ -76,6 +76,8 @@ Originelen en eerdere exports worden niet overschreven.
 - Nieuwe modules: `tuning/support.py`, `off_scope.py`, `originals.py`.
 - Integratie: `__main__.py`, `app.py`, `web.py`, `choices.py`, `exact.py`, `generate.py`,
   `export.py`, `ols_versions.py`, `maps.py`, `package.py`, `library.py`, `result_cache.py`, `selftest.py`.
+  Na samenvoegen met de actuele remote ook `workers.py`: geen hergebruik van OFF-resultaten
+  uit eerder afgeronde worker-taken, zodat gekoppelde DAMOS opnieuw wordt gecontroleerd.
 - Nieuwe tests: `test_tuning_off_reference.py`, `test_tuning_off_scope.py`, `test_tuning_intake_support.py`.
 - Aangepaste tests: tuning, background, choices, maps, pops_damos, ready_made, result_cache, strength, web.
 - Documentatie/build: README, packaging/LEESMIJ, Windows-workflow en drie onderzoeksrapporten.
@@ -108,3 +110,28 @@ Portable build: `dist/OLSTuner-off-support-20261206.zip` (hele map inclusief `_i
 SHA-256: `dbdd599ff54cebfa9c817c84770a64d5a3646ccf46aa74587fcd661603f143b3`.
 Python 3.12.10 / PyInstaller 6.11.1. De bestaande installatie is niet vervangen.
 De oudere buildnamen en metingen in het eerdere herstelrapport zijn historische tussenstappen.
+
+## Integratie met gelijktijdige wijzigingen
+
+De eerste push werd geweigerd omdat `origin/main` intussen 29 nieuwe commits bevatte.
+De eigen commit is opnieuw toegepast bovenop `ea373c3`, met behoud van herkenningsdatabase,
+gearbox-/dieselfilters, meerdere rekenprocessen en de nieuwe performance-optimalisaties.
+De OFF-status onderscheidt expliciet 100% byte-identiteit van bewezen voertuigwerking.
+Een aanvullende test controleert dat een OFF-controle niet uit een oude worker-taak komt.
+De eerste gecombineerde suite had één verouderde testverwachting: de diesellijst bevat nu
+ook de zeven OFF-statuskandidaten. De bestaande uitsluiting van pops op diesel is behouden.
+
+De uitgepakte geïntegreerde EXE vond vervolgens een bestaande CLI-regressie in de nieuwe
+`derive`-tak: een lokale `Library`-import maakte `train` onbruikbaar (UnboundLocalError).
+De dubbele import is verwijderd; een regressietest controleert trainingdispatch en afsluiten.
+Een inspringfout in de aangepaste test is eveneens hersteld.
+
+Definitieve gecombineerde broncode: **548 tests in 106,103 seconden, exitcode 0;
+545 geslaagd en 3 externe-parsertests overgeslagen**. `compileall` en `git diff --check` slagen.
+De definitieve uitgepakte EXE slaagt opnieuw voor alle **14** hierboven beschreven aanroepen,
+inclusief echte training en hashcontrole van de vijf referenties. Geen voertuigvalidatie.
+
+Gebruik de definitieve ZIP: `dist/OLSTuner-off-support-20261206-release.zip`.
+SHA-256: `00537c5f3c5ed03a4cbdb4464ba8964937124b4bcea9e77ed2a11f816ea8de5b`.
+Deze bevat ook NumPy 2.5.3 voor de upstream-versnellingen. Oudere tussenbuilds vervangen
+deze niet. De ZIP staat lokaal en is niet in Git opgenomen.
