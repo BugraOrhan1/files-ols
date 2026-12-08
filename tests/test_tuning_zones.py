@@ -70,3 +70,76 @@ class StockFileTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FactoryValueTests(unittest.TestCase):
+    """One part number, many software versions: pieces of another version's tune that are this version's factory
+    values prove no tune (a Golf 7 R factory read called tuned, 8 Dec 2026)."""
+
+    def library(self, root, files):
+        import gzip
+
+        for sha, blob in files.items():
+            path = root / "originals" / f"{sha}.bin.gz"
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(gzip.compress(blob))
+        return [{"original_sha256": sha, "project": f"P{i}"} for i, sha in enumerate(files)]
+
+    def test_majority_of_the_nearest_originals_at_the_same_place(self):
+        import random
+        import tempfile
+        from unittest import mock
+
+        from ols_platform.tuning import transfer as T
+
+        rnd = random.Random(8)
+        data = bytes(rnd.randrange(256) for _ in range(1024))
+        start, end, other = 300, 316, bytes(range(1, 17))
+        theirs = data[:start] + other + data[end:]          # an original of the other software version
+        moved = bytes(8) + data[:-8]                         # this file's bytes, but at another place
+
+        def check(files, file=data):
+            with tempfile.TemporaryDirectory() as tmp:
+                ranked = self.library(Path(tmp), files)
+                with mock.patch.object(T, "store_root_of", lambda package: Path(tmp)), \
+                        mock.patch.object(T, "rank_donors", lambda *a, **k: ranked + [dict(ranked[0])]):
+                    return T.stock_at_places(object(), file, [(start, end, other)])[0]
+
+        mine = [data[:900] + bytes([k]) * 124 for k in range(4)]  # same software, another read
+        self.assertTrue(check({"a" * 64: mine[0], "b" * 64: mine[1], "c" * 64: theirs}))
+        self.assertFalse(check({"a" * 64: mine[0], "b" * 64: mine[1], "c" * 64: theirs, "d" * 64: theirs + b""[:0],
+                                "e" * 64: theirs[:900] + bytes(124)}))        # 2 against 2
+        self.assertFalse(check({"a" * 64: mine[0], "c" * 64: theirs}))        # one other original is not enough
+        self.assertFalse(check({"a" * 64: mine[0]}))                          # ... also listed twice (one sha)
+        self.assertFalse(check({"a" * 64: moved, "b" * 64: moved + b"x"}))    # elsewhere in the file does not count
+        self.assertFalse(check({"a" * 64: data, "c" * 64: theirs, "d" * 64: theirs[:900] + bytes(124)}))  # itself
+        tuned = data[:start] + bytes(range(50, 66)) + data[end:]             # a tune: in no other original
+        self.assertFalse(check({"a" * 64: mine[0], "b" * 64: mine[1], "c" * 64: mine[2]}, tuned))
+
+    def test_zone_refusal_only_when_not_factory_values(self):
+        from unittest import mock
+
+        from ols_platform.tuning import transfer as T
+
+        data = bytearray(0x2000)
+        data[0x400:0x410] = bytes(range(10, 26))
+        blob = {"modification_zones": [zone(0x400, bytes(16), bytes(range(10, 26)))]}
+        asked = []
+
+        def answer(result):
+            def stock_at_places(package, file, places):
+                asked.append(places)
+                return result, []
+            return stock_at_places
+
+        g._FACTORY_VALUES.clear()
+        with mock.patch.object(T, "stock_at_places", answer(True)):
+            g._check_zones(blob, bytes(data), "stage1", "hw_number=1|sw_number=2", object())  # no refusal
+            g._check_zones(blob, bytes(data), "stage2", "hw_number=1|sw_number=2", object())  # asked once per file
+        self.assertEqual(asked, [[(0x400, 0x410, bytes(16))]])
+        g._FACTORY_VALUES.clear()
+        with mock.patch.object(T, "stock_at_places", answer(False)):
+            with self.assertRaises(g.GenerationRejected) as ctx:
+                g._check_zones(blob, bytes(data), "stage1", "hw_number=1|sw_number=2", object())
+        self.assertEqual(ctx.exception.code, "other_modification_present")
+        g._FACTORY_VALUES.clear()

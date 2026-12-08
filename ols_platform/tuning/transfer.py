@@ -1651,6 +1651,65 @@ def stock_against_donor(package, data: bytes, places: list[tuple[int, int, int]]
     return False, projects
 
 
+def stock_at_places(package, data: bytes, places: list[tuple[int, int, bytes]]) -> tuple[bool, list[str]]:
+    """For places ``(start, end, other)`` where this file holds the tuned bytes of a tune of related software
+    and ``other`` is that tune's original there: (True, projects) when at every place this file's bytes
+    stand in at least ATTEST_ORIGINALS of the most similar other library originals, and in at least
+    ATTEST_MAJORITY times as many of them as ``other``, at that same place (searched anywhere, a short
+    piece of another version was found in 39 originals against 8 at its place).
+
+    One part number covers many software versions (Simos 18 5G0906259S, 8 Dec 2026: a factory read was
+    called tuned because a 'Stage 1, Pop Sport' of another version holds this version's factory values at 24
+    places). The same majority as stock_against_donor: a tuned file's bytes stand in no other original."""
+
+    root = store_root_of(package)
+    if root is None or not places:
+        return False, []
+    at = []
+    windows = []  # per place: this file's bytes, and the other original's bytes in this file's surroundings
+    for start, end, other in places:
+        size = end - start
+        if len(other) != size or other == data[start:end]:
+            return False, []
+        pad = max(0, (ATTEST_BYTES - size + 1) // 2)
+        lo = max(0, start - pad)
+        at.append(lo)
+        windows.append((data[lo:end + pad], data[lo:start] + other + data[end:end + pad]))
+    shas: list[tuple[str, str]] = []
+    for donor in rank_donors(package, data, "", None, ATTEST_FLOOR):
+        sha = donor["original_sha256"]
+        if all(sha != known for known, _project in shas):  # an original counts once, however many tunes it has
+            shas.append((sha, donor.get("project") or sha[:12]))
+        if len(shas) >= ATTEST_CHECKED:
+            break
+    mine = [0] * len(windows)
+    against = [0] * len(windows)
+    projects: list[str] = []
+    for done, (sha, project) in enumerate(shas, 1):
+        try:
+            original = library_original(root, sha)
+        except (OSError, EOFError):
+            continue
+        if original == data:
+            continue
+        hit = False
+        for i, (ours, theirs) in enumerate(windows):
+            there = original[at[i]:at[i] + len(ours)]  # a zone is a fixed place of this software: not searched
+            if there == ours:
+                mine[i] += 1
+                hit = True
+            elif there == theirs:
+                against[i] += 1
+        if hit and project not in projects:
+            projects.append(project)
+        left = len(shas) - done
+        if any(m + left < max(ATTEST_ORIGINALS, ATTEST_MAJORITY * a, a + 1) for m, a in zip(mine, against)):
+            return False, projects  # can no longer win at every place
+    if all(m >= max(ATTEST_ORIGINALS, ATTEST_MAJORITY * a, a + 1) for m, a in zip(mine, against)):
+        return True, projects
+    return False, projects
+
+
 SECOND_OPINIONS = 4       # other donors a transferred tune is compared with
 OPINION_WINDOW = 0.05     # ... when at most this much less similar
 OPINION_MINIMUM = 0.90    # below this agreement on up/down the tunes contradict each other

@@ -203,7 +203,30 @@ def tune_evidence(hits: int, stock: int, total: int) -> bool:
     return hits > 0 and (hits >= 0.5 * total or (hits >= 3 and hits >= 0.25 * (hits + stock)))
 
 
-def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str, variant_key: str | None = None) -> None:
+_FACTORY_VALUES: dict[tuple[bytes, str, int], bool] = {}  # asked again for every choice of the same file
+
+
+def _factory_values(package, data: bytes, zones: list[dict[str, Any]], label: str) -> bool:
+    """The pieces of tune ``label`` this file holds are the factory values of its software: most of the nearest
+    library originals hold them too (a Golf 7 R factory read, 8 Dec 2026: one part number, many software
+    versions, and a 'Stage 1, Pop Sport' of another version holds this version's factory values)."""
+
+    from .transfer import stock_at_places
+
+    places = {(zone["start"], zone["end"]): bytes.fromhex(zone["original"]) for zone in zones
+              if zone["label"] == label and data[zone["start"]:zone["end"]].hex() == zone["tuned"]}
+    key = (hashlib.sha256(data).digest(), label, len(places))
+    known = _FACTORY_VALUES.get(key)
+    if known is None:
+        if len(_FACTORY_VALUES) > 512:
+            _FACTORY_VALUES.clear()
+        known = _FACTORY_VALUES[key] = stock_at_places(
+            package, data, [(start, end, other) for (start, end), other in sorted(places.items())])[0]
+    return known
+
+
+def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str, variant_key: str | None = None,
+                 package=None) -> None:
     if variant_key == "ecu_only":
         # grouped on ECU type only: different software side by side, whose
         # stock bytes can equal another one's tuned bytes (seen: a BMW M40i
@@ -226,6 +249,8 @@ def _check_zones(blob: dict[str, Any], data: bytes, profile_name: str, variant_k
     # another software's stock values (seen: an Ibiza 'VR' read, stock in 71 of 165 Stage 1
     # pieces, refused for the 4 others)
     zone_hits = sorted(label for label, n in found.items() if tune_evidence(n, stock[label], total[label]))
+    if zone_hits and package is not None:
+        zone_hits = [label for label in zone_hits if not _factory_values(package, data, usable, label)]
     if zone_hits:
         raise GenerationRejected(
             "other_modification_present",
@@ -300,7 +325,7 @@ def _layout_confirmed(region: dict[str, Any], data: bytes) -> bool:
 
 
 def _check_mixed_input(blob: dict[str, Any], profile: dict[str, Any], data: bytes, profile_name: str,
-                       variant_key: str | None = None) -> None:
+                       variant_key: str | None = None, package=None) -> None:
     label = profile_label(profile_name)
     tuned_hits = 0     # regions holding exactly a known tuned value: kept as they are when tuning
     value_hits = 0     # regions whose values only look raised: tuning them again would raise twice
@@ -331,7 +356,7 @@ def _check_mixed_input(blob: dict[str, Any], profile: dict[str, Any], data: byte
             f"Dit bestand is al bewerkt: {tuned_hits} van {total} geleerde gebieden van {label} "
             "bevatten al de gewijzigde waarden. Open het originele bestand.",
         )
-    _check_zones(blob, data, profile_name, variant_key)
+    _check_zones(blob, data, profile_name, variant_key, package)
     if tuned_hits:
         raise GenerationRejected(
             "partially_tuned",
@@ -511,7 +536,7 @@ def _generate_known(data: bytes, profile_name: str, package, contracts: dict | N
     family, variant = _family_of(package, chosen["variant_id"])
     family = _named_family(data, package, family)
     blob = package.load_variant(chosen["variant_id"])
-    _check_zones(blob, data, profile_name, variant["variant_key"])
+    _check_zones(blob, data, profile_name, variant["variant_key"], package)
     output = bytearray(data)
     changes = []
     for edit in chosen["pair"]["edits"]:
@@ -555,7 +580,7 @@ def _generate_exact(data: bytes, profile_name: str, package, contracts: dict | N
         )
     input_sha = hashlib.sha256(data).hexdigest()
     pair = _known_pair(known, data, input_sha, profile_name)  # raises already_tuned first
-    _check_zones(blob, data, profile_name, variant["variant_key"])
+    _check_zones(blob, data, profile_name, variant["variant_key"], package)
     if pair is not None:
         output = bytearray(data)
         changes = []
@@ -588,7 +613,7 @@ def _generate_exact(data: bytes, profile_name: str, package, contracts: dict | N
         )
     if profile is None or not profile["regions"]:
         raise GenerationRejected("empty_profile", "Het profiel bevat geen geleerde wijzigingen.")
-    _check_mixed_input(blob, profile, data, profile_name, variant["variant_key"])
+    _check_mixed_input(blob, profile, data, profile_name, variant["variant_key"], package)
     settings = package["settings"]
     output = bytearray(data)
     changes = []
@@ -706,7 +731,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
     from .transfer import _other_software
 
     if not _other_software(donor):  # another software's tuned bytes can be this file's stock bytes
-        _check_zones(blob, data, split_strength(profile_name)[0], variant["variant_key"])
+        _check_zones(blob, data, split_strength(profile_name)[0], variant["variant_key"], package)
     how_counts: dict[str, int] = {}
     for item in outcome["placed"]:
         how_counts[item["how"]] = how_counts.get(item["how"], 0) + 1
