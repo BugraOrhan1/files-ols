@@ -80,6 +80,31 @@ class PopsDamosTests(unittest.TestCase):
             P.burble(stock, Result(image([10, -30, -40, 20])), object(), found=None)
         self.assertEqual(ctx.exception.code, "burble_no_damos")
 
+    def test_own_ignition_limit_keeps_the_pops_name(self):
+        stock = image([10, 5, -20, 20])
+        pops = image([10, -30, -40, 20], tvsa=2)
+        made = P.burble(stock, Result(pops), None, degrees=-24, found=self.found, as_burble=False)
+        # only ever less retard than the real tune; a stock value already later than the limit stays
+        self.assertEqual(made.output, image([10, -24, -24, 20], tvsa=2))
+        self.assertEqual(made.profile, "pop_bang")
+        self.assertEqual(made.identity["retard"], -24)
+        self.assertIn("-24", made.notes[-1])
+
+    def test_ignition_limit_refused_outside_pops_and_out_of_range(self):
+        from ols_platform.tuning.generate import _generate_checked
+
+        with self.assertRaises(GenerationRejected) as ctx:
+            _generate_checked(b"\0" * 64, "stage1", None, retard=-12)
+        self.assertEqual(ctx.exception.code, "retard_not_available")
+        with self.assertRaises(ValueError):
+            _generate_checked(b"\0" * 64, "pop_bang", None, retard=-45)
+
+    def test_page_sends_the_ignition_limit(self):
+        from ols_platform.tuning.web import PAGE
+
+        for part in ('id="soft"', 'id="normal"', 'id="hard"', 'id="retard"', "retard:"):
+            self.assertIn(part, PAGE)
+
     def test_burble_offered_right_after_pops(self):
         from ols_platform.tuning.choices import candidates
 

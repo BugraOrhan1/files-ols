@@ -101,8 +101,13 @@ def clean_pops(data: bytes, result, package, found=None):
                 f"(toeren-/snelheidsbegrenzer, diagnose, katalysator of emissie): {shown}.")
 
 
-def burble(data: bytes, result, package, degrees: float = BURBLE_DEGREES, found=None):
-    """The (cleaned) pops tune with no ignition angle later than ``degrees`` where the pops made it later."""
+RETARD_MIN, RETARD_MAX = -30.0, -5.0   # the choice 'ignition no later than': only ever less retard than the real tune
+
+
+def burble(data: bytes, result, package, degrees: float = BURBLE_DEGREES, found=None, as_burble: bool = True):
+    """The (cleaned) pops tune with no ignition angle later than ``degrees`` where the pops made it later.
+
+    ``as_burble`` False: Pop & Bang with the user's own limit; the tune keeps its name."""
 
     from .damos_maps import changed_characteristics
     from .damos_test import _phys, _to_raw, _write
@@ -132,9 +137,14 @@ def burble(data: bytes, result, package, degrees: float = BURBLE_DEGREES, found=
     if not maps:
         raise GenerationRejected("burble_same_as_pops", f"De pops van dit bestand gaan niet later dan {degrees:.0f}°; "
                                  "Burble zou hetzelfde zijn als Pop & Bang.")
+    shown = "; ".join(maps[:10]) + (f" en {len(maps) - 10} meer" if len(maps) > 10 else "")
+    if not as_burble:
+        result.identity = dict(result.identity, retard=degrees)
+        return _set(result, data, bytes(out),
+                    f"Ontsteking begrensd: niet later dan {degrees:.0f}° (damos {label}): {cells} waarden in "
+                    f"{len(maps)} ontstekingskaarten minder laat dan in de echte tune: {shown}. Eerst op de auto testen.")
     result.profile = BURBLE
     result.identity = dict(result.identity, burble=degrees)
-    shown = "; ".join(maps[:10]) + (f" en {len(maps) - 10} meer" if len(maps) > 10 else "")
     return _set(result, data, bytes(out),
                 f"Burble: de pops met de ontsteking niet later dan {degrees:.0f}° (damos {label}): {cells} waarden in "
                 f"{len(maps)} ontstekingskaarten: {shown}. Eerst op de auto testen.")

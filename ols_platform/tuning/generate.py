@@ -997,7 +997,7 @@ def _generate_checked(data: bytes, profile_name: str, package, contracts: dict |
              hint: str = "", min_similarity: float | None = None,
              min_coverage: float | None = None, family_floor: dict[str, float] | None = None,
              avoid: set[str] | frozenset[str] | None = None, strength: float | None = None,
-             test: bool = False) -> GenerationResult:
+             test: bool = False, retard: float | None = None) -> GenerationResult:
     """The tune itself when the library has it; a combination without an
     example is joined from its separate tunes. The first note always says
     whether it is an exact match.
@@ -1010,11 +1010,26 @@ def _generate_checked(data: bytes, profile_name: str, package, contracts: dict |
 
     ``test`` makes a TEST tune when the library cannot prove the tune (see
     :mod:`.strength`); ``strength`` (e.g. 0.7 softer, 1.3 harder; see
-    :func:`.strength.pop_factor`) scales the map changes of a pop & bang tune."""
+    :func:`.strength.pop_factor`) scales the map changes of a pop & bang tune.
+
+    ``retard`` (degrees, e.g. -12): the pops with no ignition angle later than that where the tune put it
+    later. Only with this software's damos, and only ever less retard than the real tune."""
 
     from .strength import POP_MAX, POP_MIN, make_test, scale_result, strength_label, test_allowed
 
     wanted = split_strength(profile_name.partition("@")[0])[0]
+    if retard is not None:
+        from .pops_damos import RETARD_MAX, RETARD_MIN, damos_of as _damos_of
+
+        if wanted not in ("pop_bang", "burble"):
+            raise GenerationRejected("retard_not_available", "De ontstekingsgrens kan alleen bij Pop & Bang of Burble "
+                                     "zonder andere tuning erbij.")
+        if not RETARD_MIN - 1e-9 <= retard <= RETARD_MAX + 1e-9:
+            raise ValueError(retard)
+        if _damos_of(data, package) is None:
+            raise GenerationRejected("retard_no_damos", "De ontstekingsgrens kan alleen met een damos van deze "
+                                     "software: zonder damos weet de app niet welke kaarten de ontsteking in graden "
+                                     "zijn.")
     if wanted == "burble":  # made from the pops, see pops_damos.burble
         if strength is not None and round(strength, 3) != 1:
             raise GenerationRejected("strength_not_available", "Burble heeft een vaste sterkte (-15°); kies Pop & "
@@ -1082,7 +1097,15 @@ def _generate_checked(data: bytes, profile_name: str, package, contracts: dict |
         found = own_damos if wanted == "burble" else damos_of(data, package)
         result = clean_pops(data, result, package, found)  # pops only: no limiters, Vmax or diagnostics
         if wanted == "burble" and found is not None:
-            result = burble(data, result, package, found=found)
+            result = burble(data, result, package, found=found, **({} if retard is None else {"degrees": retard}))
+        elif wanted == "pop_bang" and retard is not None:
+            try:
+                result = burble(data, result, package, degrees=retard, found=found, as_burble=False)
+            except GenerationRejected as same:
+                if same.code != "burble_same_as_pops":
+                    raise
+                result.notes.append(f"Ontstekingsgrens {retard:.0f}°: de pops van dit bestand gaan niet later dan "
+                                    "dat; er is niets begrensd.")
         elif wanted == "burble":
             why = burble_unproven(result)
             if why:

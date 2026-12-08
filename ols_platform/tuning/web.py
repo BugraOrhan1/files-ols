@@ -243,7 +243,7 @@ class TuneService:
                 "on_top": on_top,
                 "tuned_note": tuned_note(session.get("reasons", []), on_top or bool(session.get("tune_seen")))}
 
-    def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None):
+    def _prepare(self, session: dict[str, Any], profile: str, level: int, avoid=None, retard: float | None = None):
         from .generate import generate
         from .ols_versions import split_strength
         from .strength import pop_factor
@@ -260,7 +260,8 @@ class TuneService:
         contracts, options = self.store.contracts(), self.options(session["name"])
         tuned = bool(session.get("tune_seen"))
         name = None
-        if avoid is None and factor == 1:  # the plain choice of a file: the same answer when opened again
+        more = {} if retard is None else {"retard": retard}  # 'ignition no later than' (pops with a damos)
+        if avoid is None and factor == 1 and retard is None:  # the plain choice of a file: the same answer when opened again
             name = result_cache.key(data, profile, package["package_id"], contracts,
                                     dict(options, on_top=True, tuned=tuned))
             hit = result_cache.load(self.store.root, name, data)
@@ -271,13 +272,13 @@ class TuneService:
         def here():
             with self.lock:
                 return generate(data, profile, package, contracts, avoid=avoid, on_top=True, tuned=tuned,
-                                strength=None if factor == 1 else factor, test=not avoid, **options)
+                                strength=None if factor == 1 else factor, test=not avoid, **more, **options)
 
         try:
             if self.pool is not None and avoid is None:
                 result = self.pool.make(data, profile, package["package_id"], contracts,
                                         dict(options, on_top=True, tuned=tuned, avoid=None,
-                                             strength=None if factor == 1 else factor, test=True), here)
+                                             strength=None if factor == 1 else factor, test=True, **more), here)
             else:
                 result = here()
         except GenerationRejected as exc:
@@ -316,7 +317,7 @@ class TuneService:
                 "strength": strength_label(factor), "evidence": result.evidence_level,
                 "areas": len(result.changes), "version": version, "checksum_question": question}
 
-    def tune(self, token: str, profile: str, level: int) -> dict[str, Any]:
+    def tune(self, token: str, profile: str, level: int, retard: float | None = None) -> dict[str, Any]:
         from .app import versions_avoid
         from .generate import GenerationRejected
         from .ols_versions import split_strength
@@ -324,23 +325,25 @@ class TuneService:
 
         session = self._session(token)
         try:
-            made = session.get("checked", {}).get(profile) if level == 0 else None
+            made = session.get("checked", {}).get(profile) if level == 0 and retard is None else None
             if made is not None and made.integrity["ready_for_use"]:  # else the checksum rule may be known now  # already made while checking which tunings work
                 pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
                 result, factor, data = made, 1.0, session["path"].read_bytes()
             else:
-                result, pops, factor, data = self._prepare(session, profile, level)
+                result, pops, factor, data = self._prepare(session, profile, level, retard=retard)
         except GenerationRejected as exc:
             session.pop("result", None)
             pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
-            title = "Deze sterkte lukt niet voor dit bestand" if level else "Deze tuning lukt niet voor dit bestand"
+            title = ("Deze sterkte lukt niet voor dit bestand" if level else
+                     "Deze ontstekingsgrens lukt niet voor dit bestand" if retard is not None else
+                     "Deze tuning lukt niet voor dit bestand")
             return {"ok": False, "title": title, "text": exc.message,
                     "pops": pops, "strength": strength_label(pop_factor(level) if pops else 1.0)}
-        session["versions"][(profile, factor)] = {"avoid": versions_avoid(result), "count": 1}
+        session["versions"][(profile, factor, retard)] = {"avoid": versions_avoid(result), "count": 1}
         session["profile"], session["level"] = profile, level
         return self._answer(session, result, pops, factor, data, 1)
 
-    def new_version(self, token: str, profile: str, level: int) -> dict[str, Any]:
+    def new_version(self, token: str, profile: str, level: int, retard: float | None = None) -> dict[str, Any]:
         """Another real tune from the library (another example) when version 1 does not work on the car."""
 
         from .app import new_version_note, versions_avoid
@@ -353,11 +356,11 @@ class TuneService:
             raise LookupError("Kies eerst een tuning.")
         pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
         factor = pop_factor(level) if pops else 1.0
-        record = session["versions"].setdefault((profile, factor), {
+        record = session["versions"].setdefault((profile, factor, retard), {
             "avoid": versions_avoid(session["result"]), "count": 1})
         number = record["count"] + 1
         try:
-            result, pops, factor, data = self._prepare(session, profile, level, frozenset(record["avoid"]))
+            result, pops, factor, data = self._prepare(session, profile, level, frozenset(record["avoid"]), retard)
         except GenerationRejected as exc:
             if exc.code == "no_other_version":
                 return {"ok": False, "keep": True, "title": f"Geen versie {number}",
@@ -577,7 +580,9 @@ class _Handler(BaseHTTPRequestHandler):
             elif url.path in ("/api/tune", "/api/newversion"):
                 ask = json.loads(body or b"{}")
                 act = self.service.tune if url.path == "/api/tune" else self.service.new_version
-                self._json(act(str(ask.get("token", "")), str(ask.get("profile", "")), int(ask.get("level", 0))))
+                retard = ask.get("retard")
+                self._json(act(str(ask.get("token", "")), str(ask.get("profile", "")), int(ask.get("level", 0)),
+                               None if retard in (None, "") else float(retard)))
             else:
                 self.send_error(404)
         except LookupError as exc:
@@ -646,7 +651,10 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <div class="card"><h2>1 · Origineel</h2><div class="row"><input type="file" id="file" accept=".bin,.ori,.BIN,.ORI">
 <span id="fileinfo" class="muted"></span></div></div>
 <div class="card"><h2>2 · Tuning</h2><div class="row"><select id="profile" disabled></select>
-<span id="pops" class="row" hidden><button id="softer">Zachter</button><span id="strength">sterkte 100%</span><button id="harder">Harder</button></span></div>
+<span id="pops" class="row" hidden><button id="soft" title="55% van de echte tune">Soft</button><button id="normal" title="de echte tune">Normal</button><button id="hard" title="145%: harder dan de echte tune, eerst testen">Hard</button>
+<button id="softer">Zachter</button><span id="strength">sterkte 100%</span><button id="harder">Harder</button></span>
+<span id="retardbox" class="row" hidden><label for="retard" class="muted">Ontsteking niet later dan</label><select id="retard" style="min-width:150px">
+<option value="">zoals de tune</option><option value="-8">-8°</option><option value="-10">-10°</option><option value="-12">-12°</option><option value="-15">-15°</option><option value="-18">-18°</option><option value="-20">-20°</option><option value="-25">-25°</option></select></span></div>
 <div id="checking" class="muted" style="margin-top:6px"></div>
 <div id="known" style="display:none;margin-top:8px;padding:8px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;font-size:14px"></div>
 <div id="tuned" style="display:none;margin-top:8px;padding:8px 10px;border:2px solid #b45309;border-radius:6px;background:#fff7ed;color:#7c2d12;font-weight:600"></div>
@@ -661,12 +669,13 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <button id="proposal" disabled title="Lijst om in WinOLS te controleren; geen flashbestand">Kaartvoorstel…</button></div></div>
 <div id="msg"></div>
 </main><script>
-let token=null, level=0, busy=false, openRun=0;
+let token=null, level=0, busy=false, openRun=0, damos=false;
 const $=id=>document.getElementById(id);
 function show(kind,title,text){const m=$("msg");m.className=kind;m.style.display="block";m.innerHTML="";
  const b=document.createElement("b");b.textContent=title;m.appendChild(b);m.appendChild(document.createTextNode(text||""));}
 async function call(url,opts){const r=await fetch(url,opts);const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
 function setBusy(b){busy=b;$("profile").disabled=b||!token||!$("profile").options.length;$("softer").disabled=b;$("harder").disabled=b;
+ for(const n of ["soft","normal","hard","retard"])$(n).disabled=b;
  $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
  if(b){$("make").disabled=true;$("newversion").disabled=true;}}
 let ready=false, question=null;
@@ -677,7 +686,7 @@ async function download(url,okTitle,okText){const r=await fetch(url);
  setTimeout(()=>URL.revokeObjectURL(u),5000);show("ok",okTitle+name,okText);return name;}
 $("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(true);show("info","Bestand wordt herkend…","");
  try{const j=await call("/api/open",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name)},body:await f.arrayBuffer()});
-  token=j.token;level=0;$("report").disabled=true;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ECU ${j.ecu}`;
+  token=j.token;level=0;damos=!!(j.known&&j.known.damos);$("retard").value="";$("retardbox").hidden=true;$("report").disabled=true;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ECU ${j.ecu}`;
   const s=$("profile");s.innerHTML="";setBusy(false);s.disabled=true;showKnown(j.known);
   await checkAll(j);}
  catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
@@ -711,15 +720,18 @@ async function checkAll(j){const run=++openRun,s=$("profile"),n=j.candidates.len
   $("pops").hidden=true;
   if(edited)show("warn","Dit bestand is al getuned",edited);
   else show("warn","Geen tunings beschikbaar","Voor dit bestand heeft de bibliotheek geen tuning die zeker gemaakt kan worden.");}}
-$("profile").onchange=()=>{level=0;tune();};
+$("profile").onchange=()=>{level=0;$("retard").value="";tune();};
+$("soft").onclick=()=>{level=-3;tune();};$("normal").onclick=()=>{level=0;tune();};$("hard").onclick=()=>{level=3;tune();};
+$("retard").onchange=()=>tune();
+function retardShown(){const p=$("profile").value.split("@")[0];$("retardbox").hidden=!(damos&&(p==="pop_bang"||p==="burble"));}
 $("softer").onclick=()=>{level--;tune();};$("harder").onclick=()=>{level++;tune();};
 $("newversion").onclick=()=>tune("/api/newversion");
 async function tune(url){if(!token)return;const again=url==="/api/newversion";setBusy(true);
  show("info",again?"Andere versie wordt gezocht…":"Tuning wordt voorbereid…","");
- try{const j=await call(url||"/api/tune",{method:"POST",body:JSON.stringify({token,profile:$("profile").value,level})});
+ try{const j=await call(url||"/api/tune",{method:"POST",body:JSON.stringify({token,profile:$("profile").value,level,retard:$("retardbox").hidden?"":$("retard").value})});
   if(j.keep){setBusy(false);show("warn",j.title,j.text);$("make").disabled=!ready;$("newversion").disabled=true;
    $("softer").disabled=$("strength").textContent==="sterkte 25%";$("harder").disabled=$("strength").textContent==="sterkte 200%";return;}
-  $("pops").hidden=!j.pops;$("strength").textContent=j.strength;
+  $("pops").hidden=!j.pops;$("strength").textContent=j.strength;retardShown();
   if(j.pops){const p=parseInt(j.strength.replace(/\\D/g,""));if(p<=25)level=Math.max(level,-5);if(p>=200)level=Math.min(level,7);}
   setBusy(false);$("softer").disabled=j.strength==="sterkte 25%";$("harder").disabled=j.strength==="sterkte 200%";
   $("report").disabled=true;
