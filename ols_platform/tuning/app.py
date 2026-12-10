@@ -581,9 +581,9 @@ class TunerApp:
                     pass
                 package = store.load_active()
                 try:
-                    from .damos import build_index
+                    from .damos import cached_index
 
-                    self._damos = build_index(self.damos_folders(), store.root)
+                    self._damos = cached_index(store.root)  # as last saved; new damos are read after the library
                 except Exception:  # damos are optional: never stop the library from loading
                     self._damos = []
                 if package is not None:
@@ -594,6 +594,13 @@ class TunerApp:
                 self._results.put((None, self._package_loaded, package, None))
             except Exception as exc:
                 self._results.put((None, self._package_loaded, None, exc))
+                return
+            try:  # new or changed damos (a big archive can take hours) never keep the library waiting
+                from .damos import build_index
+
+                self._damos = build_index(self.damos_folders(), store.root)
+            except Exception:
+                pass
 
         threading.Thread(target=work, daemon=True).start()
 

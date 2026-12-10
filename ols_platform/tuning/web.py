@@ -86,6 +86,10 @@ def checksum_question(family_key: str, mode: str | None) -> str:
             "bestand voor het schrijven nakijken (ME7 en MED17/EDC17)." + backup)
 
 
+class LibraryLoading(LookupError):
+    """The library is still being loaded (about two minutes after the app starts): the page waits and asks again."""
+
+
 class TuneService:
     """What the web page can do; the app hands in its own library and settings."""
 
@@ -136,7 +140,7 @@ class TuneService:
         self.touch()
         package = self.package()
         if package is None:
-            raise LookupError("De bibliotheek is op de server-pc nog niet geladen.")
+            raise LibraryLoading("De bibliotheek is op de server-pc nog niet geladen.")
         safe = "".join(ch if ch.isalnum() or ch in " ._-()" else "_" for ch in Path(name).name)[:120] or "origineel.bin"
         sha = hashlib.sha256(data).hexdigest()
         self.uploads.mkdir(parents=True, exist_ok=True)
@@ -250,7 +254,7 @@ class TuneService:
 
         package = self.package()
         if package is None:
-            raise LookupError("De bibliotheek is op de server-pc nog niet geladen.")
+            raise LibraryLoading("De bibliotheek is op de server-pc nog niet geladen.")
         pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
         factor = pop_factor(level) if pops else 1.0
         from . import result_cache
@@ -414,7 +418,7 @@ class TuneService:
         session = self._session(token)
         package = self.package()
         if package is None:
-            raise LookupError("De bibliotheek is op de server-pc nog niet geladen.")
+            raise LibraryLoading("De bibliotheek is op de server-pc nog niet geladen.")
         data = session["path"].read_bytes()
         graph = EvidenceGraph(self.store.root)
         try:
@@ -525,6 +529,9 @@ class _Handler(BaseHTTPRequestHandler):
                     name, data = self.service.report(token)
                 else:
                     name, data, _report = self.service.proposal(token, query.get("profile", [""])[0])
+            except LibraryLoading as exc:
+                self._json({"error": str(exc), "loading": True}, 503)
+                return
             except LookupError as exc:
                 self._json({"error": str(exc)}, 400)
                 return
@@ -585,6 +592,8 @@ class _Handler(BaseHTTPRequestHandler):
                                None if retard in (None, "") else float(retard)))
             else:
                 self.send_error(404)
+        except LibraryLoading as exc:  # the page waits and asks again by itself
+            self._json({"error": str(exc), "loading": True}, 503)
         except LookupError as exc:
             self._json({"error": str(exc)}, 400)
         except Exception as exc:  # shown on the page; the app keeps running
@@ -673,13 +682,17 @@ let token=null, level=0, busy=false, openRun=0, damos=false;
 const $=id=>document.getElementById(id);
 function show(kind,title,text){const m=$("msg");m.className=kind;m.style.display="block";m.innerHTML="";
  const b=document.createElement("b");b.textContent=title;m.appendChild(b);m.appendChild(document.createTextNode(text||""));}
-async function call(url,opts){const r=await fetch(url,opts);const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+async function ask(url,opts){for(let n=0;;n++){const r=await fetch(url,opts);if(r.status!==503||n>=240)return r;
+ let j={};try{j=await r.clone().json();}catch(e){}if(!j.loading)return r;
+ show("info","De bibliotheek wordt nog geladen… "," Even geduld, dit gaat vanzelf verder (meestal binnen 2 minuten).");await pause(4000);}}
+async function call(url,opts){const r=await ask(url,opts);const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
 function setBusy(b){busy=b;$("profile").disabled=b||!token||!$("profile").options.length;$("softer").disabled=b;$("harder").disabled=b;
  for(const n of ["soft","normal","hard","retard"])$(n).disabled=b;
  $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
  if(b){$("make").disabled=true;$("newversion").disabled=true;}}
 let ready=false, question=null;
-async function download(url,okTitle,okText){const r=await fetch(url);
+async function download(url,okTitle,okText){const r=await ask(url);
  if(!r.ok){let m=r.statusText;try{m=(await r.json()).error;}catch(e){}throw new Error(m);}
  const name=(r.headers.get("Content-Disposition")||"").split('"')[1]||"bestand";
  const u=URL.createObjectURL(await r.blob());const a=document.createElement("a");a.href=u;a.download=name;a.click();

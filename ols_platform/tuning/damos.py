@@ -192,6 +192,18 @@ def _index_one(job: tuple[str, str]) -> dict[str, Any] | None:
             "sample": [m[0] for m in maps[::step]]}
 
 
+def cached_index(store_root: Path) -> list[dict[str, Any]]:
+    """The index as it was last saved, without looking at the damos folders (quick; used while the library loads)."""
+
+    try:
+        data = json.loads(gzip.decompress((Path(store_root) / INDEX_FILE).read_bytes()))
+        if data.get("version") != INDEX_VERSION:
+            return []
+        return [item for item in data["items"] if not item.get("skip")]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
 def build_index(folders: Iterable[Path], store_root: Path, *, workers: int = 1,
                 log=None) -> list[dict[str, Any]]:
     """Index of every A2L under ``folders`` (re-read only when a file changed)."""
@@ -249,8 +261,10 @@ def build_index(folders: Iterable[Path], store_root: Path, *, workers: int = 1,
             entry = _index_one(job)
             if entry is not None:
                 entries.append(entry)
-            if log and n % 100 == 0:
-                log(f"damos-index: {n}/{len(jobs)} nieuwe A2L gelezen")
+            if n % 100 == 0:  # a big new archive takes long: what is read is kept when the app closes
+                save()
+                if log:
+                    log(f"damos-index: {n}/{len(jobs)} nieuwe A2L gelezen")
     if todo or len(entries) != len(old) or known_zips != {k: v[:2] for k, v in zips.items()}:
         save()
     return [e for e in entries if not e.get("skip")]

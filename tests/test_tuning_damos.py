@@ -49,6 +49,8 @@ class DamosTests(unittest.TestCase):
             self.assertEqual(d.note(bytes(0x4000), [(0x2010, 0x2012)], items), "")  # other software: no names
             again = d.build_index([folder], Path(tmp) / "store")  # second time from the index, nothing re-read
             self.assertEqual(again, items)
+            self.assertEqual(d.cached_index(Path(tmp) / "store"), items)  # without looking at the folders
+            self.assertEqual(d.cached_index(Path(tmp) / "nergens"), [])
 
     def test_a2l_inside_a_zip_and_a_zip_in_a_zip(self):
         import io

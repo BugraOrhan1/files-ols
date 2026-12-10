@@ -171,6 +171,19 @@ class ServerTests(unittest.TestCase):
                       "Kaartvoorstel", "Rapport", "Nieuwe versie", "Zachter", "Harder"):
             self.assertIn(label, page)
 
+    def test_page_waits_while_the_library_loads(self):
+        service = self.web.service
+        loaded, service.package = service.package, lambda: None
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.post("/api/open", self.pair.original, {"X-File-Name": "a.bin"})
+        self.assertEqual(ctx.exception.code, 503)
+        self.assertTrue(json.loads(ctx.exception.read())["loading"])
+        service.package = loaded  # loaded: the same request now simply works
+        self.assertIn("token", self.post("/api/open", self.pair.original, {"X-File-Name": "a.bin"}))
+        page = urllib.request.urlopen(self.base + "/", timeout=10).read().decode()
+        self.assertIn("De bibliotheek wordt nog geladen", page)
+        self.assertIn("j.loading", page)
+
     def test_unknown_session_is_refused(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             self.post("/api/tune", json.dumps({"token": "x", "profile": "stage1", "level": 0}).encode())
