@@ -19,6 +19,7 @@ identical original bytes or a donor ratio applied to this file's value.
 
 from __future__ import annotations
 
+import math
 import base64
 import hashlib
 import re
@@ -1343,6 +1344,44 @@ def is_integrity_field(start: int, orig: bytes, tuned: bytes) -> bool:
     return min(len(set(orig)), len(set(tuned))) >= 0.55 * size and not (_is_table(orig) or _is_table(tuned))
 
 
+def is_signature_block(orig: bytes, tuned: bytes) -> bool:
+    """A signature (RSA) block wherever it lies: 96-300 bytes that are random
+    before and after and changed practically everywhere. MED9 keeps them in
+    the middle of a block, so the boundary test of ``is_integrity_field``
+    misses them."""
+
+    size = len(orig)
+    if not SIGNATURE_BYTES[0] <= size <= SIGNATURE_BYTES[1] or len(tuned) != size:
+        return False
+    if sum(a != b for a, b in zip(orig, tuned)) < 0.9 * size:
+        return False
+    # n random bytes hold about 256 * (1 - e^(-n/256)) different values; a map far fewer
+    random_values = 256 * (1 - math.exp(-size / 256))
+    return (min(len(set(orig)), len(set(tuned))) >= 0.85 * random_values
+            and not (_is_table(orig) or _is_table(tuned)))
+
+
+def drop_signatures(data: bytes, output: bytearray, placed: list[dict[str, Any]],
+                    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """(placed without signature blocks, those blocks as fields).
+
+    A signature of the example belongs to the example's own file. Written
+    into another file it stays there as a wrong signature when the flash
+    tool only recalculates what it knows was changed (12 Dec 2026: an MED9.1
+    did not start with the example's block at 0xBC2F6). The file keeps its
+    own bytes there."""
+
+    kept, fields = [], []
+    for item in placed:
+        start, end = item.get("start"), item.get("end")
+        if start is not None and end is not None and is_signature_block(bytes(data[start:end]), bytes(output[start:end])):
+            output[start:end] = data[start:end]
+            fields.append({"start": item.get("donor_start", start), "length": end - start})
+        else:
+            kept.append(item)
+    return kept, fields
+
+
 def split_integrity(missing: list[dict[str, Any]], edits: list[list[Any]],
                     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(real missing changes, checksum/signature fields) of a placement."""
@@ -1951,9 +1990,10 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
             records = load_records(maps_root, donor["original_sha256"], pair.get("tuned_sha256", ""))
             if records:
                 output, placed, missing = place_by_maps(data, output, placed, missing, records)
-        fields: list[dict[str, Any]] = []
+        placed, fields = drop_signatures(data, output, placed)
         if uses_map_knowledge(profile):
-            missing, fields = split_integrity(missing, pair["edits"])
+            missing, more = split_integrity(missing, pair["edits"])
+            fields += more
         if donor.get("exact_required"):
             # Accepted on identity or partial-read similarity alone: only
             # byte-identical placement of every change counts (no
