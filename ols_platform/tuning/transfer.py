@@ -1305,6 +1305,34 @@ def _prefer_closest_values(data: bytes, profile: str, package, donors: list[dict
     return chosen + [d for d in donors if d["original_sha256"] not in ids]
 
 
+STAGE_MIN_CELLS = 16  # a version called 'Stage 1' that changes fewer 16-bit cells is a limiter or a label, not a stage
+
+
+def changed_cells(edits: list[list[Any]]) -> int:
+    """Number of 16-bit cells the example's changes really alter."""
+
+    cells: set[int] = set()
+    for edit in edits:
+        if len(edit) < 3:
+            return STAGE_MIN_CELLS + 1  # no values to count: not judged small
+        before, after = bytes.fromhex(edit[1]), bytes.fromhex(edit[2])
+        cells.update((edit[0] + i) // 2 for i, (a, b) in enumerate(zip(before, after)) if a != b)
+    return len(cells)
+
+
+def too_small_for_stage(profile: str, pair: dict[str, Any], family_key: str = "") -> bool:
+    """A 'Stage' example of an engine ECU that changes hardly anything. Practising (13 Dec 2026): 356 examples
+    named Stage 1 change at most 16 cells where a Stage 1 changes about 3,000; tuned from one of them a file
+    was called Stage 1 and did next to nothing. A gearbox tune is small by nature and stays."""
+
+    from .choices import is_gearbox
+
+    parts = profile.partition("@")[0].partition("#")[0].split("+")
+    if not any(part.startswith("stage") for part in parts) or is_gearbox(family_key):
+        return False
+    return len(pair["edits"]) <= 2 * STAGE_MIN_CELLS and changed_cells(pair["edits"]) <= STAGE_MIN_CELLS
+
+
 def choose_known_pair(blob: dict[str, Any], profile: str, original_sha: str,
                       strength: str | None = None) -> dict[str, Any] | None:
     pairs = [p for p in blob["known_pairs"].get(profile, []) if p.get("original_sha256") == original_sha
@@ -1314,7 +1342,8 @@ def choose_known_pair(blob: dict[str, Any], profile: str, original_sha: str,
     counts: dict[str, int] = {}
     for p in pairs:
         counts[p["tuned_sha256"]] = counts.get(p["tuned_sha256"], 0) + 1
-    pairs.sort(key=lambda p: (-counts[p["tuned_sha256"]], p["pair_id"]))
+    # a real stage of this original comes before a version that only carries the name
+    pairs.sort(key=lambda p: (too_small_for_stage(profile, p), -counts[p["tuned_sha256"]], p["pair_id"]))
     return pairs[0]
 
 
@@ -1973,7 +2002,7 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
         blob = package.load_variant(donor["variant_id"])
         pair = (choose_known_pair(blob, profile, donor["original_sha256"], strength) if strength
                 else choose_known_pair(blob, profile, donor["original_sha256"]))
-        if pair is None or not pair["edits"]:
+        if pair is None or not pair["edits"] or too_small_for_stage(profile, pair, donor.get("family_key", "")):
             continue
         work += len(pair["edits"])
         attested = None  # (places, projects): factory values of related software, proven by other originals

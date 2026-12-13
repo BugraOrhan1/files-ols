@@ -62,5 +62,25 @@ class IntegrityFieldTests(unittest.TestCase):
         self.assertEqual(fields, missing[:1])
 
 
+class TooSmallForStage(unittest.TestCase):
+    """A version named Stage 1 that changes a handful of cells is not used as a Stage 1 example."""
+
+    def test_small_stage_example_of_an_engine_ecu(self):
+        from ols_platform.tuning.transfer import changed_cells, choose_known_pair, too_small_for_stage
+
+        tiny = {"pair_id": "a", "tuned_sha256": "t1", "original_sha256": "o",
+                "edits": [[0x100, "0102", "0103"], [0x200, "00100020", "00110021"]]}
+        real = {"pair_id": "b", "tuned_sha256": "t2", "original_sha256": "o",
+                "edits": [[0x1000 + 4 * i, "00100020", "00300040"] for i in range(40)]}
+        self.assertEqual(changed_cells(tiny["edits"]), 3)
+        self.assertTrue(too_small_for_stage("stage1", tiny, "EDC17C46|2097152"))
+        self.assertTrue(too_small_for_stage("stage1+vmax", tiny))
+        self.assertFalse(too_small_for_stage("stage1", real, "EDC17C46|2097152"))
+        self.assertFalse(too_small_for_stage("stage1", tiny, "DQ250|720896"))  # a gearbox tune is small by nature
+        self.assertFalse(too_small_for_stage("pop_bang", tiny))                # only stages
+        blob = {"known_pairs": {"stage1": [tiny, tiny, real]}}
+        self.assertEqual(choose_known_pair(blob, "stage1", "o")["pair_id"], "b")  # the real stage first
+
+
 if __name__ == "__main__":
     unittest.main()
