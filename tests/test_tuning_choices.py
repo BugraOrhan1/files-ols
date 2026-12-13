@@ -44,7 +44,7 @@ class ChoicesTests(unittest.TestCase):
         from ols_platform.tuning.choices import candidates
 
         found = [p for p, _l in candidates(["stage1", "pop_bang", "stage1+pop_bang"], [], ["vmax"], "EDC17C46|2097152")]
-        self.assertEqual(found, ["stage1", "stage1+vmax", "vmax"])
+        self.assertEqual(found, ["stage1", "stage1+vmax"])  # Vmax only with a stage, never on its own
         petrol = [p for p, _l in candidates(["stage1", "pop_bang"], [], ["vmax"], "MED17.5.5|2097152 MED17.5.5")]
         self.assertIn("pop_bang", petrol)
         self.assertIn("burble", petrol)
@@ -62,10 +62,13 @@ class ChoicesTests(unittest.TestCase):
     def test_order_and_no_pops_with_vmax(self):
         found = C.candidates(["pop_bang+vmax", "stage2", "stage1+vmax", "stage1", "stage1+pop_bang+vmax"], [],
                              ["pop_bang", "vmax"])
-        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "stage2+vmax", "pop_bang", "burble", "vmax",
+        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "stage2+vmax", "pop_bang", "burble",
                                                      "stage1+pop_bang", "stage2+pop_bang"])  # combinations last
         self.assertTrue(C.offered("stage2+vmax"))
         self.assertFalse(C.offered("pop_bang+vmax@12"))
+        self.assertFalse(C.offered("vmax"))  # the user, 13 Dec 2026: no Vmax on its own
+        self.assertFalse(C.offered("vmax@250"))
+        self.assertTrue(C.offered("stage1+vmax"))
 
     def test_only_made_tunings_and_test_label(self):
         def make(profile):

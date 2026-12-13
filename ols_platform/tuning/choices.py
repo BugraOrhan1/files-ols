@@ -21,10 +21,13 @@ BURBLE_LABEL = "Burble (pops tot -15°)"
 def offered(profile: str) -> bool:
     """Pop & bang is never offered together with Vmax: the user's rule (3 Dec 2026)
     is pops on their own, Vmax only with a stage; a pops+Vmax file on top of a
-    stage tune would put Vmax in twice."""
+    stage tune would put Vmax in twice.
+
+    Vmax on its own is not offered either (the user, 13 Dec 2026: Vmax only together with a stage). A quarter
+    of the examples called 'Vmax' are whole tunes, and practising reproduced 22 % of the separate Vmax files."""
 
     parts = set(profile.partition("@")[0].split("+"))
-    return not {"pop_bang", "vmax"} <= parts
+    return parts != {"vmax"} and not {"pop_bang", "vmax"} <= parts
 
 
 def pops_on_diesel(profile: str, family_key: str) -> bool:
