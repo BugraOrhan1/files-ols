@@ -321,9 +321,11 @@ def total_memory_gb(available: bool = False) -> float | None:
 
 
 FREE_NOW_GB = 6.0  # of the memory that is free right now, this much stays free
+ASKED_FREE_GB = 1.0  # ... when the user asked for a number of workers himself (13 Dec 2026: 8 on 96 GB)
 
 
-def practice_workers(cpu_workers: int, memory_gb: float | None, free_gb: float | None = None) -> int:
+def practice_workers(cpu_workers: int, memory_gb: float | None, free_gb: float | None = None,
+                     asked: bool = False) -> int:
     """As many practice workers as fit in memory next to the app: four workers of
     ~10 GB on a 32 GB pc left nothing for the server, which then took minutes
     per file (3 Dec 2026). With ``free_gb`` (what is free now) also no more than fit in that: the app's own
@@ -332,6 +334,9 @@ def practice_workers(cpu_workers: int, memory_gb: float | None, free_gb: float |
     if memory_gb is None:
         return 1
     fit = int((memory_gb - KEEP_FREE_GB) // WORKER_GB)
+    if asked and free_gb is not None:
+        # the user asked for this number (the app is closed while practising): only what is free now limits it
+        return max(1, min(cpu_workers, int((free_gb - ASKED_FREE_GB) // WORKER_GB)))
     if free_gb is not None:
         fit = min(fit, int((free_gb - FREE_NOW_GB) // WORKER_GB))
     return max(1, min(cpu_workers, fit))
@@ -379,7 +384,8 @@ def run_practice(library, *, max_tests: int | None = None, workers: int | None =
     # one worker chosen for memory still runs in its own process: the library (~10 GB) is freed after
     # practising instead of staying in the learner while it scans
     serial = workers is not None and workers <= 1
-    workers = practice_workers(workers or practice_cores(), total_memory_gb(), total_memory_gb(available=True))
+    workers = practice_workers(workers or practice_cores(), total_memory_gb(), total_memory_gb(available=True),
+                               asked=workers is not None)
     say(f"Oefenen met {workers} processen tegelijk.")
     tasks = iter([{"pair_id": r["pair_id"], "profile": r["profile"], "exclude": sorted(hidden[r["pair_id"]]),
                    "store_root": str(library.root), "package_path": str(package_path)} for r in todo])
