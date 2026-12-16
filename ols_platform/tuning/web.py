@@ -90,6 +90,20 @@ class LibraryLoading(LookupError):
     """The library is still being loaded (about two minutes after the app starts): the page waits and asks again."""
 
 
+WRONG_UNIT = {
+    "tcu": "Dit bestand is van een versnellingsbak (TCU), niet van een motor. Druk op de knop TCU om verder te gaan.",
+    "ecu": "Dit bestand is van een motor (ECU), niet van een versnellingsbak. Druk op de knop ECU om verder te gaan.",
+}
+
+
+class WrongUnit(LookupError):
+    """The file is of the other kind of control unit than the one chosen on the page (ECU or TCU)."""
+
+    def __init__(self, unit: str) -> None:
+        super().__init__(WRONG_UNIT[unit])
+        self.unit = unit
+
+
 class TuneService:
     """What the web page can do; the app hands in its own library and settings."""
 
@@ -130,9 +144,12 @@ class TuneService:
         session["at"] = now
         return session
 
-    def recognise(self, name: str, data: bytes) -> dict[str, Any]:
+    def recognise(self, name: str, data: bytes, kind: str = "") -> dict[str, Any]:
+        """``kind``: 'ecu' or 'tcu' as chosen on the page; a file of the other kind is refused before any
+        tuning work starts (``WrongUnit``). Empty: no choice made, every file is taken."""
+
         from .app import test_choices, unknown_file_choices
-        from .choices import candidates
+        from .choices import candidates, is_gearbox
         from .generate import GenerationRejected
         from .exact import known_versions
         from .generate import GenerationRejected, available_profiles
@@ -159,10 +176,14 @@ class TuneService:
                     raise LookupError(exc.message) from exc
                 # nothing of this car in the library: TEST choices only (the widest search, or why not)
                 family, profiles, versions, notice = None, [], [], exc.message
+        family_text = " ".join(str((family or {}).get(k) or "") for k in ("family_key", "ecu_type"))
+        unit = "tcu" if is_gearbox(family_text) else "ecu"
+        if family is not None and kind in ("ecu", "tcu") and kind != unit:
+            raise WrongUnit(unit)
         # only candidates: the page asks /api/check for each and shows a tuning only once it was made
         found = candidates(profiles, versions, test_choices(profiles) if family is not None else
                            unknown_file_choices(GenerationRejected("no_family", "")),
-                           " ".join(str((family or {}).get(k) or "") for k in ("family_key", "ecu_type")))
+                           family_text)
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
                                 "candidates": dict(found), "checked": {}}
@@ -176,7 +197,7 @@ class TuneService:
         return {"token": token, "name": safe, "size": len(data), "known": known,
                 "candidates": [{"profile": p, "label": label} for p, label in found],
                 "ecu": (family or {}).get("ecu_type") or (family or {}).get("family_key") or "onbekend",
-                "notice": notice}
+                "notice": notice, "unit": unit}
 
     def _ahead(self, session: dict[str, Any], tuned: bool, skip=(), data: bytes | None = None) -> None:
         """Start every choice of the file now, on the other cores; /api/check then finds each one made."""
@@ -562,7 +583,7 @@ class _Handler(BaseHTTPRequestHandler):
                 from urllib.parse import unquote
 
                 name = unquote(self.headers.get("X-File-Name") or "origineel.bin")
-                self._json(self.service.recognise(name, body))
+                self._json(self.service.recognise(name, body, (self.headers.get("X-Unit-Kind") or "").lower()))
             elif url.path == "/api/verify":
                 from urllib.parse import unquote
 
@@ -594,6 +615,8 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
         except LibraryLoading as exc:  # the page waits and asks again by itself
             self._json({"error": str(exc), "loading": True}, 503)
+        except WrongUnit as exc:  # the page asks to press the other button (ECU / TCU)
+            self._json({"error": str(exc), "wrong_unit": exc.unit}, 409)
         except LookupError as exc:
             self._json({"error": str(exc)}, 400)
         except Exception as exc:  # shown on the page; the app keeps running
@@ -657,7 +680,8 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 #msg b{display:block;margin-bottom:4px}.muted{color:var(--muted)}#strength{min-width:110px;text-align:center}
 </style></head><body><main>
 <h1>OLS Tuner</h1><div class="sub">Op afstand: alles gebeurt op de server-pc met zijn eigen bibliotheek.</div>
-<div class="card"><h2>1 · Origineel</h2><div class="row"><input type="file" id="file" accept=".bin,.ori,.BIN,.ORI">
+<div class="card"><h2>1 · Origineel</h2><div class="row"><button id="kind_ecu" class="primary" title="Motorregeleenheid">ECU (motor)</button><button id="kind_tcu" title="Versnellingsbak-regeleenheid">TCU (versnellingsbak)</button></div>
+<div class="row"><input type="file" id="file" accept=".bin,.ori,.BIN,.ORI">
 <span id="fileinfo" class="muted"></span></div></div>
 <div class="card"><h2>2 · Tuning</h2><div class="row"><select id="profile" disabled></select>
 <span id="pops" class="row" hidden><button id="soft" title="55% van de echte tune">Soft</button><button id="normal" title="de echte tune">Normal</button><button id="hard" title="145%: harder dan de echte tune, eerst testen">Hard</button>
@@ -686,7 +710,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function ask(url,opts){for(let n=0;;n++){const r=await fetch(url,opts);if(r.status!==503||n>=240)return r;
  let j={};try{j=await r.clone().json();}catch(e){}if(!j.loading)return r;
  show("info","De bibliotheek wordt nog geladen… "," Even geduld, dit gaat vanzelf verder (meestal binnen 2 minuten).");await pause(4000);}}
-async function call(url,opts){const r=await ask(url,opts);const j=await r.json();if(!r.ok)throw new Error(j.error||r.statusText);return j;}
+async function call(url,opts){const r=await ask(url,opts);const j=await r.json();if(!r.ok){const e=new Error(j.error||r.statusText);e.data=j;throw e;}return j;}
 function setBusy(b){busy=b;$("profile").disabled=b||!token||!$("profile").options.length;$("softer").disabled=b;$("harder").disabled=b;
  for(const n of ["soft","normal","hard","retard"])$(n).disabled=b;
  $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
@@ -697,12 +721,18 @@ async function download(url,okTitle,okText){const r=await ask(url);
  const name=(r.headers.get("Content-Disposition")||"").split('"')[1]||"bestand";
  const u=URL.createObjectURL(await r.blob());const a=document.createElement("a");a.href=u;a.download=name;a.click();
  setTimeout(()=>URL.revokeObjectURL(u),5000);show("ok",okTitle+name,okText);return name;}
-$("file").onchange=async()=>{const f=$("file").files[0];if(!f)return;setBusy(true);show("info","Bestand wordt herkend…","");
- try{const j=await call("/api/open",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name)},body:await f.arrayBuffer()});
-  token=j.token;level=0;damos=!!(j.known&&j.known.damos);$("retard").value="";$("retardbox").hidden=true;$("report").disabled=true;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ECU ${j.ecu}`;
+let kind="ecu";
+function setKind(k){kind=k;$("kind_ecu").className=k==="ecu"?"primary":"";$("kind_tcu").className=k==="tcu"?"primary":"";}
+$("kind_ecu").onclick=()=>{setKind("ecu");openFile();};$("kind_tcu").onclick=()=>{setKind("tcu");openFile();};
+$("file").onchange=()=>openFile();
+async function openFile(){const f=$("file").files[0];if(!f||busy)return;setBusy(true);show("info","Bestand wordt herkend…","");
+ try{const j=await call("/api/open",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name),"X-Unit-Kind":kind},body:await f.arrayBuffer()});
+  token=j.token;level=0;damos=!!(j.known&&j.known.damos);$("retard").value="";$("retardbox").hidden=true;$("report").disabled=true;$("fileinfo").textContent=`${j.name} · ${j.size.toLocaleString("nl-NL")} bytes · ${j.unit==="tcu"?"TCU":"ECU"} ${j.ecu}`;
   const s=$("profile");s.innerHTML="";setBusy(false);s.disabled=true;showKnown(j.known);
   await checkAll(j);}
- catch(e){token=null;setBusy(false);show("error","Niet gelukt",e.message);}};
+ catch(e){token=null;setBusy(false);const w=e.data&&e.data.wrong_unit;
+  if(w){$("profile").innerHTML="";$("fileinfo").textContent=f.name;showKnown(null);show("warn",w==="tcu"?"Dit is een TCU (versnellingsbak)":"Dit is een ECU (motor)",e.message);}
+  else show("error","Niet gelukt",e.message);}}
 function showKnown(k){const box=$("known");if(!k){box.style.display="none";return;}
  const color={"VERIFIED 100%":"#166534","PARTIAL":"#b45309","UNVERIFIED":"#991b1b","INCOMPATIBLE":"#7f1d1d"}[k.status]||"#334155";
  const rows=[["Merk",k.brand],["Model",[k.vehicle,k.model].filter(Boolean).filter((v,i,a)=>a.indexOf(v)===i).join(" · ")],

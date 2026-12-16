@@ -227,6 +227,17 @@ class SameAsAppTests(unittest.TestCase):
         self.assertTrue(third["keep"])
         self.assertEqual(third["title"], "Geen versie 3")
 
+    def test_engine_file_under_the_tcu_button_is_refused_with_the_button_to_press(self):
+        from ols_platform.tuning.web import WrongUnit
+
+        with self.assertRaises(WrongUnit) as refused:
+            self.service.recognise("klant.bin", self.pair.original, "tcu")
+        self.assertEqual(refused.exception.unit, "ecu")
+        self.assertIn("Druk op de knop ECU", str(refused.exception))
+        self.assertEqual(self.service.sessions, {})  # nothing was started for the wrong kind
+        for kind in ("ecu", ""):  # the right button, and no choice at all (older pages, scripts)
+            self.assertEqual(self.service.recognise("klant.bin", self.pair.original, kind)["unit"], "ecu")
+
 
 class UnknownCarTests(unittest.TestCase):
     """Nothing of this car in the library: TEST choices, and an honest refusal when even that has no example."""
