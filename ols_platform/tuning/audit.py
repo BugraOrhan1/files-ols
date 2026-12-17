@@ -56,17 +56,32 @@ def proven(root: Path | str | None) -> dict[str, dict[str, str]]:
         return {}
 
 
+def proven_for(root: Path | str | None, input_sha256: str, profile: str) -> dict[str, str] | None:
+    """What drove on this very car with this tuning; without one of its own: the general entry of the file."""
+
+    entry = proven(root).get(input_sha256)
+    return entry and (entry.get("per_profile", {}).get(profile) or entry)
+
+
 def set_proven(root: Path | str, input_sha256: str, donor_original: str, note: str,
-               output_sha256: str | None = None) -> None:
-    """``output_sha256``: the very file that drove; a made tune equal to it is shown as proven on the car."""
+               output_sha256: str | None = None, profile: str | None = None) -> None:
+    """``output_sha256``: the very file that drove; a made tune equal to it is shown as proven on the car.
+    With ``profile`` it is kept next to what drove with another tuning on the same car."""
 
     path = Path(root) / REJECTED_FILE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         data = {}
-    data.setdefault("proven", {})[input_sha256] = {"donor_original": donor_original, "note": note} | (
+    entry = {"donor_original": donor_original, "note": note} | (
         {"output_sha256": output_sha256} if output_sha256 else {})
+    known = data.setdefault("proven", {})
+    old = known.get(input_sha256, {})
+    if profile and old:
+        old.setdefault("per_profile", {})[profile] = entry
+    else:
+        known[input_sha256] = entry | ({"per_profile": {profile: entry}} if profile else
+                                       {"per_profile": old["per_profile"]} if "per_profile" in old else {})
     tmp = path.with_suffix(".nieuw")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
     tmp.replace(path)

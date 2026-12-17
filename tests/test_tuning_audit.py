@@ -69,6 +69,11 @@ class RejectListTests(unittest.TestCase):
             self.assertEqual(set(audit.rejected(root)), {"abc", "def"})  # the list is kept
             audit.set_proven(root, "file-sha", "donor-sha", "reed perfect", "tuned-sha")
             self.assertEqual(audit.proven(root)["file-sha"]["output_sha256"], "tuned-sha")
+            # a second tuning of the same car is kept next to the first
+            audit.set_proven(root, "file-sha", "donor-2", "Stage 1 reed goed", "stage1-sha", profile="stage1")
+            self.assertEqual(audit.proven_for(root, "file-sha", "stage1")["output_sha256"], "stage1-sha")
+            self.assertEqual(audit.proven_for(root, "file-sha", "pop_bang")["output_sha256"], "tuned-sha")
+            self.assertIsNone(audit.proven_for(root, "other", "stage1"))
         self.assertEqual(audit.rejected(None), {})
 
 

@@ -2057,9 +2057,9 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
               else _prefer_closest_values(data, profile, package, donors))
     maps_root = store_root_of(package)
     if maps_root is not None:  # the example that drove well on this very car comes first (see .audit)
-        from .audit import proven
+        from .audit import proven_for
 
-        known_good = proven(maps_root).get(hashlib.sha256(data).hexdigest())
+        known_good = proven_for(maps_root, hashlib.sha256(data).hexdigest(), profile)
         if known_good:
             first = [dict(d, car_proven=known_good.get("note", ""), car_proven_output=known_good.get("output_sha256"))
                      for d in donors
