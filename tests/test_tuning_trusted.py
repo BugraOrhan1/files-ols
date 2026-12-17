@@ -69,6 +69,31 @@ class Trusted(unittest.TestCase):
         tuned = {"status": "failed", "code": "already_tuned"}
         self.assertIs(trusted.preferred(data, "stage1", None, tuned), tuned)
 
+    def test_instead_of_another_tuner_for_the_same_number_only(self):
+        with mock.patch("ols_platform.tuning.transfer.store_root_of", lambda package: None), \
+                mock.patch("ols_platform.tuning.audit.proven_for", return_value=None) as drove:
+            self.assertEqual(trusted.instead(other_read(), "stage1", None, "Stage 1")["donor"]["trusted"], "FCF")
+            self.assertIsNone(trusted.instead(other_read(), "stage1", None, "FCF (TCU Stage 1)"))
+            number = other_read().replace(b"0GC300020D", b"0GC300027 ")
+            self.assertIsNone(trusted.instead(number, "stage1", None, "Stage 1"))
+            drove.return_value = {"note": "reed goed"}
+            self.assertIsNone(trusted.instead(other_read(), "stage1", None, "Stage 1"))
+
+    def test_the_choice_says_whose_tune_it_is_and_never_100(self):
+        from types import SimpleNamespace
+
+        from ols_platform.tuning.choices import match_info
+
+        identity = {"similarity": 0.999, "coverage": 1.0, "verification": "PARTIAL", "trusted": "FCF",
+                    "same_number": True}
+        percent, proof = match_info(SimpleNamespace(evidence_level="DONOR_TRANSFER", identity=identity, notes=[]))
+        self.assertEqual(percent, 99)
+        self.assertIn("vertrouwde tuner FCF", proof)
+        self.assertNotIn("andere software", proof)
+        from ols_platform.tuning.generate import match_line
+
+        self.assertIn("99% gelijk", match_line(SimpleNamespace(evidence_level="DONOR_TRANSFER", identity=identity)))
+
 
 if __name__ == "__main__":
     unittest.main()

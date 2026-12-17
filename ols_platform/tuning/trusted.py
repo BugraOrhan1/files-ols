@@ -156,3 +156,20 @@ def preferred(data: bytes, profile: str, package, outcome: dict[str, Any], skip:
                            and not (trusted["donor"]["same_number"] or same_software(trusted["donor"]))):
         return outcome
     return trusted
+
+
+def instead(data: bytes, profile: str, package, version_name: str) -> dict[str, Any] | None:
+    """The trusted tune to use instead of another tuner's tune of exactly this file: only of the same software
+    number, and not where a tune drove on this very car."""
+
+    import hashlib
+
+    from .audit import proven_for
+    from .transfer import store_root_of
+
+    if tuner_of(version_name):
+        return None
+    chosen = transfer_trusted(data, profile, package)
+    if chosen is None or not chosen["donor"]["same_number"]:
+        return None
+    return None if proven_for(store_root_of(package), hashlib.sha256(data).hexdigest(), profile) else chosen

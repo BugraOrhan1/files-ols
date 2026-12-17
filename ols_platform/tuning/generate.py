@@ -710,7 +710,9 @@ def _family_of(package, variant_id: str) -> tuple[dict, dict]:
 def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None, hint: str,
                  min_similarity: float | None, min_coverage: float | None,
                  earlier: GenerationRejected | None, family_floor: dict[str, float] | None = None,
-                 avoid: frozenset[str] = frozenset()) -> GenerationResult:
+                 avoid: frozenset[str] = frozenset(), chosen: dict[str, Any] | None = None) -> GenerationResult:
+    """``chosen``: the transfer to use (a trusted tuner's tune), already worked out."""
+
     from . import trusted
     from .transfer import DEFAULT_MIN_COVERAGE, DEFAULT_MIN_SIMILARITY, OUTLIER_CELLS, transfer, with_second_opinions
 
@@ -718,11 +720,13 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
     skip = {a.split(":", 1)[1] for a in avoid if a.startswith("orig:")}
     if avoid:
         skip.add(hashlib.sha256(data).hexdigest())
-    outcome = transfer(data, profile_name, package, hint=hint, family_floor=family_floor,
-                       min_similarity=min_similarity or DEFAULT_MIN_SIMILARITY,
-                       min_coverage=DEFAULT_MIN_COVERAGE if min_coverage is None else min_coverage,
-                       skip=skip or None)
-    outcome = trusted.preferred(data, profile_name, package, outcome, skip)
+    outcome = chosen
+    if outcome is None:
+        outcome = transfer(data, profile_name, package, hint=hint, family_floor=family_floor,
+                           min_similarity=min_similarity or DEFAULT_MIN_SIMILARITY,
+                           min_coverage=DEFAULT_MIN_COVERAGE if min_coverage is None else min_coverage,
+                           skip=skip or None)
+        outcome = trusted.preferred(data, profile_name, package, outcome, skip)
     if outcome["status"] != "ok":
         if outcome["code"] == "possibly_tuned" and earlier is not None and earlier.code in (
                 "cell_out_of_range", "layout_mismatch", "patch_region_mismatch"):
@@ -762,7 +766,8 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         f"Overgezet van {donor.get('vehicle') or 'project'} ({donor.get('project', '')}): "
         f"{donor['similarity']:.1%} gelijk aan uw bestand"
         + (f" (op dezelfde positie {donor['same_offset_similarity']:.0%}, rest verschoven)"
-           if donor.get("same_offset_similarity", donor["similarity"]) + 0.01 < donor["similarity"] else "")
+           if not donor.get("trusted")
+           and donor.get("same_offset_similarity", donor["similarity"]) + 0.01 < donor["similarity"] else "")
         + f"; versie '{pair.get('tuned_version_name') or profile_label(profile_name)}'.",
         f"{len(outcome['placed'])} van {len(pair['edits'])} wijzigingen geplaatst ("
         + ", ".join(f"{n} {how}" for how, n in sorted(how_counts.items())) + ").",
@@ -856,6 +861,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
                   "same_offset": round(donor.get("same_offset_similarity", donor["similarity"]), 4),
                   "verification": status, "car_proven": bool(donor.get("car_proven")),
                   "car_proven_exact": car_exact,
+                  "trusted": donor.get("trusted"), "same_number": bool(donor.get("same_number")),
                   "version_name": pair.get("tuned_version_name") or ""},
         evidence_level="DONOR_TRANSFER", integrity=_integrity(family, contracts), notes=notes,
     )
@@ -898,7 +904,7 @@ def match_line(result: GenerationResult) -> str:
                 "van dat project is ongewijzigd overgenomen.")
     if result.evidence_level == "DONOR_TRANSFER":
         similarity = result.identity.get("similarity")
-        how = f"{similarity:.0%} gelijk" if isinstance(similarity, (int, float)) else "gelijkend"
+        how = f"{int(100 * similarity)}% gelijk" if isinstance(similarity, (int, float)) else "gelijkend"
         return (f"OVERGEZET, GEEN EXACTE MATCH: de tune van een voorbeeld ({how}) is kaart voor kaart op dit bestand "
                 "gezet. Dat is minder zeker dan 100/100: controleer de kaarten voor het flashen.")
     if result.evidence_level == "TEST":
@@ -1309,6 +1315,19 @@ def _generate_single(data: bytes, profile_name: str, package, contracts: dict | 
     return result
 
 
+def _trusted_instead(data: bytes, profile_name: str, package, contracts: dict | None,
+                     result: GenerationResult) -> GenerationResult:
+    """``result``, or the tune of a trusted tuner for the same software number (other versions stay to be had as
+    a new version). The file was found to be an original before this."""
+
+    from . import trusted
+
+    chosen = trusted.instead(data, profile_name, package, result.identity.get("version_name") or "")
+    if chosen is None:
+        return result
+    return _by_transfer(data, profile_name, package, contracts, "", None, None, None, chosen=chosen)
+
+
 def _generate_single_now(data: bytes, profile_name: str, package, contracts: dict | None = None, *,
                      hint: str = "", min_similarity: float | None = None,
                      min_coverage: float | None = None,
@@ -1340,10 +1359,12 @@ def _generate_single_now(data: bytes, profile_name: str, package, contracts: dic
     else:
         known = _generate_known(data, profile_name, package, contracts)
         if known is not None:
-            return known
+            return _trusted_instead(data, profile_name, package, contracts, known)
     try:
         result = _generate_exact(data, profile_name, package, contracts)
-        if not avoid or source_of(result) not in avoid:
+        if not avoid:
+            return _trusted_instead(data, profile_name, package, contracts, result)
+        if source_of(result) not in avoid:
             return result
         raise GenerationRejected("version_used", "Deze tune is al een eerdere versie.")
     except GenerationRejected as exc:

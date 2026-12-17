@@ -129,6 +129,9 @@ def match_text(result) -> str:
     if percent is None:
         return ""
     if status == PARTIAL:
+        if identity.get("trusted"):
+            return (f"GEDEELTELIJK {percent}% – tune van {identity['trusted']}, "
+                    + ("zelfde softwarenummer" if identity.get("same_number") else "andere software"))
         return f"GEDEELTELIJK {percent}% – andere software"
     return f"match {percent}%"
 
@@ -295,9 +298,15 @@ def match_info(result) -> tuple[int | None, str]:
         percent, proof = _match_info(result)
         alike = identity.get("similarity")
         cap = min(99, int(100 * alike)) if isinstance(alike, (int, float)) else 99
-        return (None if percent is None else min(percent, cap)), (proof + "; het voorbeeld heeft andere software"
-                                                                 if proof else proof)
-    return _match_info(result)
+        other = "is een andere uitlezing van dit softwarenummer" if identity.get("same_number") else "heeft andere software"
+        return (None if percent is None else min(percent, cap)), (
+            f"{_trusted(identity)}{proof}; het voorbeeld {other}" if proof else proof)
+    percent, proof = _match_info(result)
+    return percent, _trusted(identity) + proof
+
+
+def _trusted(identity: dict) -> str:
+    return f"vertrouwde tuner {identity['trusted']}: " if identity.get("trusted") else ""
 
 
 def _match_info(result) -> tuple[int | None, str]:
