@@ -288,6 +288,7 @@ class _CompressedBlobs:
     def __init__(self) -> None:
         self._file = tempfile.TemporaryFile(prefix="ols-tuner-")
         self._where: dict[str, tuple[int, int]] = {}
+        self._from: dict[str, Package] = {}
         self._end = 0
         self._lock = threading.Lock()
 
@@ -307,10 +308,21 @@ class _CompressedBlobs:
         return zlib.decompress(packed)
 
     def __len__(self) -> int:
-        return len(self._where)
+        return len(self._where) + len(self._from)
 
     def get(self, key: str, default: Any = None) -> Any:
+        if key in self._from:
+            return self._from[key]._read_member(f"variants/{key}.json")
         return self[key] if key in self._where else default
+
+    def take_over(self, package: "Package", variant_id: str) -> None:
+        """The file of an unchanged variant: copied from ``package`` as it is packed there."""
+
+        self._from[variant_id] = package
+
+    def packed(self, variant_id: str) -> tuple[zipfile.ZipInfo, bytes] | None:
+        package = self._from.get(variant_id)
+        return package._packed_member(f"variants/{variant_id}.json") if package is not None else None
 
 
 VARIANTS_KEPT = 4  # unpacked variants kept in memory at least (was one: 93 loads for one choice, 5 Dec 2026)
@@ -342,6 +354,10 @@ class Package:
         thousands of entries) is parsed once; the file itself is not kept
         open, so that Windows can replace or remove it."""
 
+        info, raw = self._packed_member(name)
+        return zlib.decompress(raw, -15) if info.compress_type == zipfile.ZIP_DEFLATED else raw
+
+    def _packed_member(self, name: str) -> tuple[zipfile.ZipInfo, bytes]:
         self.open_directory()
         info = self._members[name]
         with open(self.path, "rb") as handle:
@@ -351,8 +367,7 @@ class Package:
                 raise ValueError(f"Modelpakket {self.path.name} is beschadigd of gewijzigd.")
             handle.seek(info.header_offset + 30 + int.from_bytes(header[26:28], "little")
                         + int.from_bytes(header[28:30], "little"))
-            raw = handle.read(info.compress_size)
-        return zlib.decompress(raw, -15) if info.compress_type == zipfile.ZIP_DEFLATED else raw
+            return info, handle.read(info.compress_size)
 
     def fingerprints(self) -> list[dict[str, Any]]:
         """Fingerprints of every training original (loaded on first use)."""
@@ -540,6 +555,16 @@ class PackageBuilder:
         self.selection.extend(unit["selection"])
         self.fingerprints.extend(unit.get("fingerprints", []))
 
+    def take_over(self, package: Package, family: dict[str, Any]) -> None:
+        """A whole family in which nothing changed since ``package``. Its examples and fingerprints are added
+        by the caller, in the order of a full run."""
+
+        self.families[family["family_key"]] = {
+            **{k: v for k, v in family.items() if k != "integrity"}, "variants": list(family["variants"]),
+            "reference_checksum_states": list(family["integrity"]["reference_checksum_states"])}
+        for entry in family["variants"]:
+            self.blobs.take_over(package, entry["variant_id"])
+
     def add_variant(self, pairs_by_profile: dict[str, list[TrainingPair]],
                     extra_known: dict[str, Iterable[TrainingPair]] | None = None,
                     zone_pairs: Iterable[TrainingPair] = ()) -> dict[str, Any]:
@@ -640,12 +665,34 @@ def _write_archive(package: Package, target: Any) -> None:
             if vid in written:
                 continue  # a variant listed under two families is stored once
             written.add(vid)
+            packed = package._blobs.packed(vid) if isinstance(package._blobs, _CompressedBlobs) else None
+            if packed is not None:
+                _write_packed(archive, *packed)
+                continue
             info = zipfile.ZipInfo(f"variants/{vid}.json", _ZIP_DATE)
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, package._blobs.get(vid) or _read_blob(package, vid), compresslevel=_ZIP_LEVEL)
         info = zipfile.ZipInfo("fingerprints.json", _ZIP_DATE)
         info.compress_type = zipfile.ZIP_DEFLATED
         archive.writestr(info, _canonical(package.fingerprints()), compresslevel=_ZIP_LEVEL)
+
+
+def _write_packed(archive: zipfile.ZipFile, source: zipfile.ZipInfo, raw: bytes) -> None:
+    """Add a member that is already packed (zipfile itself can only pack again)."""
+
+    info = zipfile.ZipInfo(source.filename, _ZIP_DATE)
+    info.compress_type = source.compress_type
+    info.CRC, info.compress_size, info.file_size = source.CRC, len(raw), source.file_size
+    handle = archive.fp
+    handle.seek(archive.start_dir)
+    info.header_offset = handle.tell()
+    archive._writecheck(info)
+    archive._didModify = True
+    handle.write(info.FileHeader(zip64=False))
+    handle.write(raw)
+    archive.start_dir = handle.tell()
+    archive.filelist.append(info)
+    archive.NameToInfo[info.filename] = info
 
 
 def _read_blob(package: Package, variant_id: str) -> bytes:

@@ -43,6 +43,7 @@ class BigLibraryTests(unittest.TestCase):
         library = Library(PackageStore(Path(root)))
         for i in range(1, count + 1):
             pair = make_pair(i, scale=1 - i / 100)
+            pair.variant_key = f"v{i}"
             save_pair(library.root, pair)
             library.db.execute(
                 "INSERT INTO pairs(pair_id,source,project_sha256,original_sha256,tuned_sha256,profile,family_key,"
@@ -67,6 +68,54 @@ class BigLibraryTests(unittest.TestCase):
                 self.assertEqual(again["variants_reused_from_cache"], 3)
                 library.close()
         self.assertEqual(ids[0], ids[1])
+
+    def test_unchanged_families_are_taken_over_byte_for_byte(self):
+        import os
+        from unittest import mock
+        from zipfile import ZipFile
+
+        from ols_platform.tuning import library as lib
+
+        def names(library, families):
+            for i, family in enumerate(families, 1):
+                library.db.execute("UPDATE pairs SET family_key=? WHERE variant_key=?", (f"{family}|65536", f"v{i}"))
+            library.db.commit()
+
+        def content(library):
+            package = library.store.load_active()
+            with ZipFile(package.path) as archive:
+                self.assertIsNone(archive.testzip())
+                files = {i.filename: archive.read(i) for i in archive.infolist() if i.filename != "manifest.json"}
+            return package.package_id, files, list(files)
+
+        out = []
+        for quick in (True, False):
+            with tempfile.TemporaryDirectory() as tmp:
+                library = self.library(tmp, 3)
+                names(library, ["EDC17C46", "MED17.5", "MED17.5"])
+                library.train()
+                for path in (library.root / "cache" / "variants").iterdir():
+                    os.utime(path, (1, 1))  # made long before the package
+                library.close()
+                library = self.library(tmp, 0)
+                fourth = make_pair(4, scale=0.9)
+                fourth.variant_key = "v0"  # the first of its family: names the family
+                lib.save_pair(library.root, fourth)
+                library.db.execute(
+                    "INSERT INTO pairs(pair_id,source,project_sha256,original_sha256,tuned_sha256,profile,family_key,"
+                    "first_seen,variant_key,project_name,tuned_version_name) VALUES(?,'s',?,?,?,?,'MED17.5|65536','',"
+                    "'v0','','Stage 1')",
+                    (fourth.pair_id, fourth.record["project_sha256"], fourth.record["original_sha256"],
+                     fourth.record["tuned_sha256"], fourth.profile))
+                library.db.commit()
+                messages = []
+                with mock.patch.object(lib, "_unchanged", lib._unchanged if quick else lambda *a: {}):
+                    library.train(progress=messages.append)
+                self.assertEqual(any("worden overgenomen" in m for m in messages), quick)
+                out.append(content(library))
+                self.assertEqual(len(list((library.root / "cache" / "variants").iterdir())), 4)
+                library.close()
+        self.assertEqual(out[0], out[1])
 
     def test_current_family_name_reaches_the_package(self):
         with tempfile.TemporaryDirectory() as tmp:

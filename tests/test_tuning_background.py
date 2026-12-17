@@ -100,6 +100,20 @@ class BackgroundWorkerTests(unittest.TestCase):
             self.assertEqual(len(package["training_selection"]), 24)
 
 
+class ReadBefore(unittest.TestCase):
+    def test_only_large_sources_read_to_the_end_are_skipped(self):
+        from ols_platform.tuning.background import read_before, remember_read
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root, sources = Path(tmp), {"groot": Path("D:/a"), "klein": Path("D:/b"), "weg": Path("D:/c")}
+            self.assertEqual(read_before(root, sources), {})
+            remember_read(root, sources, {
+                "groot": {"status": "available", "found": 50_000}, "klein": {"status": "available", "found": 10},
+                "weg": {"status": "unavailable: x", "found": 0}})
+            self.assertEqual(read_before(root, sources), {"groot": 50_000})
+            self.assertEqual(read_before(root, {"groot": Path("E:/anders")}), {})  # another folder under that name
+
+
 if __name__ == "__main__":
     unittest.main()
 

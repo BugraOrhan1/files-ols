@@ -82,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     upd = sub.add_parser("update-library", help="Bibliotheek bijwerken met de mappen uit de app-instellingen "
                          "(zo start de app het achtergrondproces).")
     upd.add_argument("--workers", type=int)
+    upd.add_argument("--full", action="store_true", help="Ook grote mappen die al helemaal gelezen zijn opnieuw nalopen.")
     upd.add_argument("--no-practice", action="store_true", help="Na het bijwerken niet oefenen.")
     upd.add_argument("--continuous", action="store_true",
                      help="Blijven oefenen: scannen, leren, oefenen en na een pauze opnieuw, tot Stoppen.")
@@ -227,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "update-library":
         from .background import run_update
 
-        return run_update(store.root, workers=args.workers, practice=not args.no_practice,
+        return run_update(store.root, workers=args.workers, practice=not args.no_practice, full=args.full,
                           continuous=args.continuous, pause_minutes=max(1, args.pause_minutes))
     if args.command == "practice":
         from .background import run_update

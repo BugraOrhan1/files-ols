@@ -169,16 +169,42 @@ def publish_due(total: int, published: int, since: float, took: float,
     return new >= max(every_pairs, published // 4) or since >= max(every_seconds, 4 * took)
 
 
+LARGE_SOURCE = 20_000  # projects; a smaller folder is searched in a second
+READ_FILE = "bronnen_gelezen.json"  # {source: {"path", "found"}} of every source searched to its end
+
+
+def read_before(root: Path, sources: dict[str, Path]) -> dict[str, int]:
+    """{source: projects} of the large sources that were searched to their end at this same place."""
+
+    seen = read_json(root / READ_FILE, {}) or {}
+    return {key: seen[key]["found"] for key, path in sources.items()
+            if key in seen and seen[key].get("path") == str(path) and seen[key].get("found", 0) >= LARGE_SOURCE}
+
+
+def remember_read(root: Path, sources: dict[str, Path], stats: dict[str, dict[str, Any]]) -> None:
+    seen = read_json(root / READ_FILE, {}) or {}
+    for key, st in stats.items():
+        if st["status"] != "available" or st.get("retry_pending"):
+            seen.pop(key, None)
+        else:
+            seen[key] = {"path": str(sources[key]), "found": st["found"]}
+    write_json(root / READ_FILE, seen)
+
+
 def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seconds: int = 1800,
                workers: int | None = None, practice: bool = True, practice_only: bool = False,
-               continuous: bool = False, pause_minutes: int = 30, unit: str | None = None) -> int:
+               continuous: bool = False, pause_minutes: int = 30, unit: str | None = None,
+               full: bool = False) -> int:
     """Body of ``update-library``: scan all configured folders, publish
     intermediate packages, and always publish what was found at the end.
 
     With ``continuous`` the worker keeps going until stopped: scan for new
     projects, learn, practise (hide each example, re-tune it from the rest,
     compare, learn per ECU family how far transfers can be trusted), pause,
-    and start over."""
+    and start over.
+
+    A large source that was read completely before is not searched again unless ``full`` (the user, 17 Dec 2026:
+    only what I add, do not search everything again)."""
 
     from .__main__ import _reader, _sources
     from .binpairs import examples_source
@@ -273,6 +299,9 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
             known["pairs"] = _pair_count(library)
             # loose original + tune .bin pairs in the library's 'voorbeelden' folder count as a source too
             scan_sources = {**_sources(sources), **examples_source(root)}
+            for key, count in ({} if full else read_before(root, scan_sources)).items():
+                scan_sources.pop(key)
+                status.say(f"{key}: overgeslagen, al eerder helemaal gelezen ({count} projecten).")
             if not scan_sources:
                 status.say("Geen bronmappen ingesteld.")
             else:
@@ -282,6 +311,8 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
                     progress=status.say, stop=stop, on_file=on_file, on_pairs=on_pairs, workers=workers,
                 )
                 status.update(sources=summary["sources"], resources=summary["resources"])
+                if not stop.is_set():
+                    remember_read(root, scan_sources, summary["sources"])
                 for key, st in summary["sources"].items():
                     new_pairs += st.get("new_pairs", 0)
                     if st["status"].startswith("unavailable"):

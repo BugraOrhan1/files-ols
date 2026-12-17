@@ -509,6 +509,37 @@ def _prepare_variant_task(task: dict[str, Any]) -> None:
 READ_AHEAD = 48  # variants whose files are read before they are needed
 
 
+def _unchanged(previous: Any, groups: dict[tuple[str, str], dict[str, list[str]]],
+               names: dict[tuple[str, str], str], cache_dir: Path) -> dict[tuple[str, str], str]:
+    """{(family, variant): variant id} of every family of ``previous`` in which nothing changed.
+
+    The name of a cache file says everything the result depends on, and a finished run leaves only the files
+    it used: a file older than the previous package was used for it. Whole families only, because the data of a
+    family come from its first variant and from all of them together."""
+
+    if previous is None or previous.path is None:
+        return {}
+    try:
+        made = datetime.fromisoformat(previous["created_at"]).timestamp()
+        with os.scandir(cache_dir) as entries:
+            old = {e.name for e in entries if e.stat().st_mtime < made}
+    except (OSError, KeyError, ValueError):
+        return {}
+    now: dict[str, dict[str, tuple[str, str]]] = {}
+    for key in groups:
+        now.setdefault(key[0], {})[key[1]] = key
+    same: dict[tuple[str, str], str] = {}
+    for family in previous["families"]:
+        keys = now.get(family["family_key"], {})
+        if {v["variant_key"] for v in family["variants"]} != set(keys) or len(keys) != len(family["variants"]):
+            continue
+        if all(names[keys[v["variant_key"]]] in old
+               and v["pairs"] == sorted(i for ids in groups[keys[v["variant_key"]]].values() for i in ids)
+               for v in family["variants"]):
+            same.update({keys[v["variant_key"]]: v["variant_id"] for v in family["variants"]})
+    return same
+
+
 class _ReadAhead:
     """Read example files a little before training needs them, several at a
     time, so a hard disk can serve them in its own order (training itself
@@ -940,7 +971,21 @@ class Library:
                     "by_profile": {p: sorted(ids) for p, ids in groups[key].items()},
                     "zone_ids": sorted(zones.get(key, []))[:MAX_LEARNING_PAIRS]}
 
-        missing = [key for key in order if not cache_file_of(key).exists()]
+        file_of = {key: cache_file_of(key) for key in order}
+        same = _unchanged(previous, groups, {key: path.name for key, path in file_of.items()}, cache_dir)
+        if same:
+            say(f"{len(same)} van {len(order)} softwarevarianten zijn niet veranderd en worden overgenomen.")
+        selection_of: dict[str, list[dict[str, Any]]] = {}
+        prints_of: dict[str, list[dict[str, Any]]] = {}
+        if same:
+            for item in previous["training_selection"]:
+                selection_of.setdefault(item["variant_id"], []).append(item)
+            for item in previous.fingerprints():
+                prints_of.setdefault(item["variant_id"], []).append(item)
+            for family in previous["families"]:
+                if (family["family_key"], family["variants"][0]["variant_key"]) in same:
+                    builder.take_over(previous, family)
+        missing = [key for key in order if key not in same and not file_of[key].exists()]
         parallel = workers is None and len(missing) >= PARALLEL_VARIANTS
         pool = ProcessPoolExecutor(max_workers=TRAIN_WORKERS) if parallel else None
         queue = iter(missing)
@@ -956,14 +1001,20 @@ class Library:
         failed = 0
         try:
             for index, key in enumerate(order, 1):
-                if index + READ_AHEAD <= len(order):
+                if key in same:
+                    used_cache.add(file_of[key].name)
+                    builder.selection.extend(selection_of.get(same[key], ()))
+                    builder.fingerprints.extend(prints_of.get(same[key], ()))
+                    reused += 1
+                    continue
+                if index + READ_AHEAD <= len(order) and order[index + READ_AHEAD - 1] not in same:
                     upcoming = order[index + READ_AHEAD - 1]
-                    cached = cache_file_of(upcoming)
+                    cached = file_of[upcoming]
                     if cached.exists():
                         ahead.add_file(cached)
                     elif pool is None:
                         ahead.add([i for ids in groups[upcoming].values() for i in sorted(ids)[:MAX_LEARNING_PAIRS]])
-                cache_file = cache_file_of(key)
+                cache_file = file_of[key]
                 used_cache.add(cache_file.name)
                 fill()
                 future = running.pop(key, None)
