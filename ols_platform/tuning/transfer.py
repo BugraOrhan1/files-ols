@@ -1992,8 +1992,8 @@ def with_second_opinions(data: bytes, profile: str, package, outcome: dict[str, 
             order = ([i for i in order if same_software(outcomes[i]["donor"])]
                      or [i for i in range(len(outcomes)) if same_software(outcomes[i]["donor"])])
         chosen = max(order, key=lambda i: (round(scores[i], 4), -i))
-        if outcome["donor"].get("car_proven"):  # it drove on this very car: no comparison says more
-            chosen = 0
+        if outcome["donor"].get("car_proven") or outcome["donor"].get("trusted"):
+            chosen = 0  # it drove on this very car, or is of a tuner the user trusts: no comparison says more
     values = [v for v in agree[chosen] if v is not None]
     agreement = sum(values) / len(values) if values else None
     missing = untouched_by_chosen(data, [o["output"] for o in outcomes], chosen)

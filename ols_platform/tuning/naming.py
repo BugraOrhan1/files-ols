@@ -41,7 +41,8 @@ _GEARBOX_MARK = re.compile(rb"EV_TCM(DQ|DL|AL|VL)(X\d{2}|\d{3})")
 def marked_gearbox(data: bytes) -> str | None:
     """The gearbox type a Volkswagen group file names itself: 'EV_TCMALX52011' is an AL552, 'EV_TCMDQ38106' a
     DQ381. Measured 17 Dec 2026: in 840 of 1,813 gearbox originals and in 2 of 2,500 others (both without a
-    clear type name), so a file that carries it is never an engine's."""
+    clear type name). One engine file does carry it (Golf GTI SIMOS18.10, 6 MB: engine and gearbox read into one
+    file), so it only counts where the file has no clear engine type."""
 
     found = _GEARBOX_MARK.search(data)
     if found is None:

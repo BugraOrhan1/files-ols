@@ -506,9 +506,10 @@ def _named_family(data: bytes, package, family: dict[str, Any]) -> dict[str, Any
     for an engine because its examples carry no type."""
 
     from .choices import is_gearbox
-    from .naming import marked_gearbox
+    from .naming import is_type_name, marked_gearbox
 
-    if not is_gearbox(family["family_key"]):
+    label = family["family_key"].rpartition("|")[0]
+    if not is_gearbox(family["family_key"]) and not is_type_name(label):  # an engine type stands: see marked_gearbox
         marked = marked_gearbox(data)
         if marked:
             return dict(family, family_key=f"{marked}|{len(data)}", ecu_type=marked)
@@ -710,6 +711,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
                  min_similarity: float | None, min_coverage: float | None,
                  earlier: GenerationRejected | None, family_floor: dict[str, float] | None = None,
                  avoid: frozenset[str] = frozenset()) -> GenerationResult:
+    from . import trusted
     from .transfer import DEFAULT_MIN_COVERAGE, DEFAULT_MIN_SIMILARITY, OUTLIER_CELLS, transfer, with_second_opinions
 
     # a new version never uses an example of an earlier version, nor this file's own project
@@ -720,6 +722,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
                        min_similarity=min_similarity or DEFAULT_MIN_SIMILARITY,
                        min_coverage=DEFAULT_MIN_COVERAGE if min_coverage is None else min_coverage,
                        skip=skip or None)
+    outcome = trusted.preferred(data, profile_name, package, outcome, skip)
     if outcome["status"] != "ok":
         if outcome["code"] == "possibly_tuned" and earlier is not None and earlier.code in (
                 "cell_out_of_range", "layout_mismatch", "patch_region_mismatch"):
@@ -764,6 +767,11 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         f"{len(outcome['placed'])} van {len(pair['edits'])} wijzigingen geplaatst ("
         + ", ".join(f"{n} {how}" for how, n in sorted(how_counts.items())) + ").",
     ]
+    if donor.get("trusted"):
+        notes.insert(0, f"VERTROUWDE TUNER {donor['trusted']}: zijn eigen baktune, elke wijziging op dezelfde plek en "
+                        "dezelfde fabriekswaarden als in zijn bestand."
+                     + ("" if same_software(donor) else f" Gelijkenis gemeten over het afstelgebied "
+                        f"({donor['similarity']:.1%}); de programmacode is versleuteld en niet te vergelijken."))
     notes.insert(0, "STATUS " + STATUS_TEXT[status])
     # byte for byte the file that drove on the car: the strongest proof there is, whatever the example's match
     car_exact = bool(donor.get("car_proven")) and donor.get("car_proven_output") == outcome["output_sha256"]
