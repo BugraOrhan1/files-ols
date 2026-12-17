@@ -39,6 +39,39 @@ class MissingMapTests(unittest.TestCase):
         self.assertEqual(tr.untouched_by_chosen(original, [full, full, full, full], 0), [])
 
 
+class OutlierTests(unittest.TestCase):
+    """A tune that goes much further than every other tuner of the same software."""
+
+    BASE = struct.pack("<128H", *[1000 + i for i in range(128)])
+
+    def tune(self, up):
+        return struct.pack("<128H", *[1000 + i + up for i in range(128)])
+
+    def test_cells_beyond_the_strongest_other_tune(self):
+        found = tr.against_others(self.BASE, [self.tune(u) for u in (100, 110, 120, 400)])
+        self.assertEqual([f["over"] for f in found], [0, 0, 0, 128])
+        self.assertEqual(found[3]["at"][:2], [0, 2])
+        self.assertLess(found[1]["distance"], found[3]["distance"])
+        self.assertIsNone(tr.against_others(self.BASE, [self.tune(100), self.tune(400)]))  # too few to compare
+
+    def choose(self, profile, ups, **donor):
+        answers = [{"status": "ok", "output": self.tune(u), "donor": {"original_sha256": f"d{i}", "similarity": 0.99}}
+                   for i, u in enumerate(ups[1:])] + [{"status": "failed"}] * 9
+        mine = {"output": self.tune(ups[0]), "donor": dict({"original_sha256": "me", "similarity": 1.0}, **donor)}
+        with mock.patch.object(tr, "transfer", side_effect=answers):
+            return tr.with_second_opinions(self.BASE, profile, None, mine)
+
+    def test_the_outlier_is_not_chosen_for_a_stage(self):
+        chosen, opinion = self.choose("stage1", (400, 100, 110, 120))
+        self.assertEqual((chosen["output"], opinion["over_cells"]), (self.tune(110), 0))
+        chosen, _opinion = self.choose("pop_bang", (400, 100, 110, 120))
+        self.assertEqual(chosen["output"], self.tune(400))  # measured on stages only
+
+    def test_what_drove_on_this_car_stays_and_is_still_reported(self):
+        chosen, opinion = self.choose("stage1", (400, 100, 110, 120), car_proven="reed goed")
+        self.assertEqual((chosen["output"], opinion["over_cells"]), (self.tune(400), 128))
+
+
 class TowardTests(unittest.TestCase):
     """Values already on the tuned side mean the file is probably tuned."""
 

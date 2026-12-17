@@ -695,7 +695,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
                  min_similarity: float | None, min_coverage: float | None,
                  earlier: GenerationRejected | None, family_floor: dict[str, float] | None = None,
                  avoid: frozenset[str] = frozenset()) -> GenerationResult:
-    from .transfer import DEFAULT_MIN_COVERAGE, DEFAULT_MIN_SIMILARITY, transfer, with_second_opinions
+    from .transfer import DEFAULT_MIN_COVERAGE, DEFAULT_MIN_SIMILARITY, OUTLIER_CELLS, transfer, with_second_opinions
 
     # a new version never uses an example of an earlier version, nor this file's own project
     skip = {a.split(":", 1)[1] for a in avoid if a.startswith("orig:")}
@@ -780,6 +780,11 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         notes.insert(0, f"LET OP: {opinion['missing_cells']} waarden die alle {opinion['compared'] - 1} andere "
                         f"voorbeelden van deze software wel aanpassen, blijven in deze tune ongewijzigd (o.a. bij "
                         f"{places}). Mogelijk ontbreekt hier een kaart; controleer die plekken voor het flashen.")
+    if opinion.get("over_cells", 0) >= OUTLIER_CELLS:
+        places = ", ".join(f"0x{start:X}" for start in opinion["over_at"])
+        notes.insert(0, f"LET OP, STERKER DAN ANDERE TUNERS: {opinion['over_cells']} waarden gaan in deze tune meer dan "
+                        f"1,5 keer zo ver als bij de sterkste van {opinion['compared'] - 1} andere tunes van deze "
+                        f"software (o.a. bij {places}). Controleer die plekken voor het flashen.")
     if opinion["looks_tuned"]:
         notes.insert(0, "WAARSCHUWING: dit bestand kan al (deels) getuned zijn. Controleer voor het flashen of "
                         "het echt een origineel is.")
