@@ -378,18 +378,29 @@ def stamp_index(items: list[dict[str, Any]]) -> dict[bytes, list[dict[str, Any]]
     return index
 
 
+_STAMPS: dict[str, Any] = {}
+
+
 def find(data: bytes, items: list[dict[str, Any]],
          index: dict[bytes, list[dict[str, Any]]] | None = None) -> tuple[dict[str, Any], int] | None:
     """``match``, but only for damos whose stamp start occurs in a text run of ``data`` (fast)."""
 
-    index = stamp_index(items) if index is None else index
+    if index is None:  # made once for the list the app keeps
+        held = _STAMPS.get("items")
+        if held is not items or _STAMPS.get("size") != len(items):
+            _STAMPS.update(index=stamp_index(items), size=len(items), items=items)
+        index = _STAMPS["index"]
     found: dict[int, dict[str, Any]] = {}
+    whole: set[int] = set()
     for run in _RUNS.finditer(data):
         text = run.group()
         for i in range(len(text) - MIN_EPK + 1):
             for item in index.get(text[i:i + MIN_EPK], ()):
                 found[id(item)] = item
-    return match(data, list(found.values())) if found else None
+                # thousands of damos share the start of a stamp; only a whole stamp is worth a search of the file
+                if id(item) not in whole and data.startswith(item["epk"].encode("latin-1", "replace"), run.start() + i):
+                    whole.add(id(item))
+    return match(data, [item for key, item in found.items() if key in whole]) if whole else None
 
 
 _WORKER: dict[str, Any] = {}

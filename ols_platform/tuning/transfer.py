@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import math
 import base64
+import gc
 import hashlib
 import re
 import threading
@@ -208,6 +209,9 @@ def shifted_similarity(data: bytes, anchor_blob: bytes, give_up_below: float = 0
     Stops after a quarter, spread over the whole donor, when that already
     shows the donor is unrelated (less than ``give_up_below`` found)."""
 
+    share = fast_search.shifted_share(_file_memo(data), data, anchor_blob, give_up_below)
+    if share is not None:
+        return share
     snippets = [anchor_blob[i:i + ANCHOR_SIZE] for i in range(0, len(anchor_blob), ANCHOR_SIZE)]
     if not snippets:
         return 0.0
@@ -305,6 +309,7 @@ def prepare(package) -> None:
 
     from .exact import _index
 
+    gc.unfreeze()  # an earlier version can be cleaned up again
     package.fingerprints()
     _index(package)
     _anchor_index(package)
@@ -316,6 +321,10 @@ def prepare(package) -> None:
     stage_plus.examples(package)
     for profile in trusted.PROFILES:
         trusted.examples(package, profile)
+    fast_search.anchor_shares(package, bytes(64), _anchor_index(package))  # makes the sorted anchor words
+    # Python now and then walks through all its objects to find unused ones; with this library loaded that
+    # stopped everything for 3 s, often in the middle of an upload (17 Dec 2026). The library stays: skip it.
+    gc.freeze()
 
 
 def rank_donors(package, data: bytes, hint: str = "", profile: str | None = None,
@@ -349,6 +358,37 @@ def _donor_tokens(entry: dict[str, Any]) -> frozenset[str]:
     return found
 
 
+def _that_matter(prints, numbers, known, shares, size: int, forms: set[int], min_similarity: float,
+                 entries: list[dict[str, Any]]) -> list[int]:
+    """Of ``numbers``: the donors :func:`_rank_donors` can still list. It sorts them and looks at the best few
+    of each kind only; a donor that cannot reach those places even with every hint word (worth 0.1) is left
+    out here, so thousands of them are not handled one by one."""
+
+    np = fast_search.np
+    sizes, score, share, anchored = prints.sizes[numbers], known[numbers], shares[numbers], prints.has_anchors[numbers]
+    same = sizes == size
+    keep = same & (score >= min_similarity)
+    # the best by shared anchors (the order of ``promising``; equal shares stay together, their order is settled later)
+    sharing = same & (score < min_similarity) & (share >= PRESCREEN_SHARE)
+    keep |= sharing & (share >= _nth_largest(share[sharing], PRESCREEN_CHECKS))
+    # the first to be checked for shifts
+    close = same & (score < min_similarity) & (score >= CANDIDATE_FLOOR)
+    keep |= close & (score + 0.1 + 1e-9 >= _nth_largest(score[close & anchored], MAX_SHIFT_CHECKS))
+    # other read forms
+    expected = np.minimum(1.0, size / np.maximum(1, sizes))
+    fits = np.isin(sizes, [s for s in np.unique(sizes).tolist() if s != size and sizes_compatible(s, size, forms)])
+    other = ~same & anchored & fits & (share >= PRESCREEN_SHARE * expected)
+    reach = np.minimum(1.0, share / expected)
+    keep |= other & (reach + 0.1 + 1e-9 >= _nth_largest(reach[other], CROSS_SIZE_CHECKS))
+    return numbers[keep].tolist()
+
+
+def _nth_largest(values, n: int) -> float:
+    if len(values) <= n:
+        return -1.0
+    return float(fast_search.np.partition(values, len(values) - n)[len(values) - n])
+
+
 def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = None,
                  min_similarity: float = DEFAULT_MIN_SIMILARITY, exclude: set[str] | None = None,
                  family_floor: dict[str, float] | None = None) -> list[dict[str, Any]]:
@@ -380,7 +420,13 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
     else:  # the donors that can end up in the list; all others are dropped below anyway
         needed = fast_search.np.asarray(shares) >= PRESCREEN_SHARE * fast_search.np.minimum(
             1.0, len(data) / fast_search.np.maximum(1, fast_search.originals(package).sizes))
-        numbers = fast_search.np.flatnonzero(needed | (known >= min(CANDIDATE_FLOOR, min_similarity))).tolist()
+        numbers = fast_search.np.flatnonzero(needed | (known >= min(CANDIDATE_FLOOR, min_similarity)))
+        if exclude or profile:
+            numbers = fast_search.np.array(
+                [n for n in numbers.tolist() if entries[n]["original_sha256"] not in exclude
+                 and (not profile or profile in entries[n].get("profiles", []))], dtype=fast_search.np.int64)
+        numbers = _that_matter(fast_search.originals(package), numbers, known, fast_search.np.asarray(shares),
+                               len(data), forms, min_similarity, entries)
     for number in numbers:
         entry, share = entries[number], shares[number]
         if entry["original_sha256"] in exclude:

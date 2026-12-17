@@ -31,9 +31,14 @@ class InputClassification:
 def shannon_entropy(data: bytes) -> float:
     if not data:
         return 0.0
-    counts = collections.Counter(data)
     total = len(data)
-    return -sum(c / total * math.log2(c / total) for c in counts.values())
+    try:
+        import numpy
+
+        counts = [c for c in numpy.bincount(numpy.frombuffer(data, dtype=numpy.uint8), minlength=256).tolist() if c]
+    except ImportError:  # pragma: no cover - the app always has numpy
+        counts = list(collections.Counter(data).values())
+    return -sum(c / total * math.log2(c / total) for c in counts)
 
 
 def classify_input(data: bytes) -> InputClassification:
