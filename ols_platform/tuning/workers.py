@@ -123,6 +123,11 @@ class ChoicePool:
     def ready(self, package_id: str) -> bool:
         return self.pool is not None and self.package_id == package_id and self.warm >= 1
 
+    def coming(self, package_id: str) -> bool:
+        """The workers are still loading this version."""
+
+        return self.size > 0 and self.pool is not None and not self.ready(package_id)
+
     def stop(self) -> None:
         with self.lock:
             pool, self.pool, self.package_id, self.warm = self.pool, None, None, 0
@@ -155,14 +160,18 @@ class ChoicePool:
         return future
 
     def make(self, data: bytes, profile: str, package_id: str, contracts: dict | None, options: dict[str, Any],
-             fallback: Callable[[], Any]):
-        """The result of ``generate`` (or its GenerationRejected), from a worker when one is ready."""
+             fallback: Callable[[], Any], keep: bool = True):
+        """The result of ``generate`` (or its GenerationRejected), from a worker when one is ready.
+        ``keep=False``: nobody will ask for it again, so it does not stay in memory."""
 
         from .generate import GenerationRejected
 
         future = self.ahead(data, profile, package_id, contracts, options)
         if future is None:
             return fallback()
+        if not keep:
+            with self.lock:
+                self.asked.pop(self._key(data, profile, package_id, contracts, options), None)
         try:
             answer = future.result()
         except Exception as exc:  # noqa: BLE001 - a dead worker or a result that could not be sent back

@@ -241,6 +241,22 @@ class ReadyMadeTests(unittest.TestCase):
             self.assertEqual((folder / R.REPLACED / old).read_bytes(), b"old")
             self.assertTrue((folder / R.REPLACED / f"{old}.rapport.json").exists())
 
+    def test_an_upload_never_waits_for_a_ready_made_tune(self):
+        lock, asked = threading.Lock(), []
+
+        class Pool:
+            def coming(self, package_id):
+                return False
+
+            def make(self, data, profile, package_id, contracts, options, fallback, keep=True):
+                asked.append((profile, package_id, options, keep))
+                return mock.Mock(integrity={"ready_for_use": True})
+
+        builder = R.ReadyMade(Store(Path(".")), lambda: None, lambda n: {"hint": "x"}, lock, lambda: 0.0, pool=Pool())
+        with lock:  # an upload holds it: the work goes on elsewhere and never takes it
+            builder._make(b"data", "stage1", {"package_id": "p1"}, lambda *a, **k: self.fail("in de app zelf"))
+        self.assertEqual(asked, [("stage1", "p1", {"hint": "x", "test": True}, False)])
+
     def test_waits_while_someone_uses_the_server(self):
         builder = R.ReadyMade(Store(Path(".")), lambda: None, lambda n: {}, threading.Lock(),
                               lambda: __import__("time").time())

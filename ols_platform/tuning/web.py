@@ -125,7 +125,7 @@ class TuneService:
         self.lock = threading.Lock()  # one tune at a time: the library is large
         self.uploads = Path(store.root) / "web_uploads"
         self.used_at = 0.0  # last request of a person (page or app): Kant-en-klaar waits for them
-        self.ready_made = ReadyMade(store, package, options, self.lock, lambda: self.used_at, log)
+        self.ready_made = ReadyMade(store, package, options, self.lock, lambda: self.used_at, log, pool=pool)
         if ready_made:
             self.ready_made.start()
 

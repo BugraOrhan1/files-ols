@@ -32,6 +32,7 @@ OVERVIEW = "overzicht.csv"
 FIRST = ("stage1+vmax", "pop_bang", "burble")
 REST = ("stage1", "stage2", "stage2+vmax", "e85", "start_stop_off")
 PROVEN = ("KNOWN_PAIR", "DONOR_TRANSFER", "EXACT")
+WORKERS_WAIT = 900        # seconds it waits at most for the worker processes to load the library
 IDLE_SECONDS = 180        # pause while the page or app was used this recently
 MIN_FREE_GB = 300         # stop before the disk gets full
 # An 'original' in a project can itself be tuned: then the next one of that software. 3 Dec 2026: for 89 software
@@ -206,7 +207,8 @@ class ReadyMade:
               "code")
 
     def __init__(self, store, package: Callable[[], Any], options: Callable[[str], dict], lock: threading.Lock,
-                 last_use: Callable[[], float], log=None, profiles: tuple[str, ...] = FIRST + REST) -> None:
+                 last_use: Callable[[], float], log=None, profiles: tuple[str, ...] = FIRST + REST, pool=None) -> None:
+        self.pool = pool  # worker processes (``workers.ChoicePool``): an upload then never waits for this work
         self.store, self.package, self.options, self.lock = store, package, options, lock
         self.last_use, self.log, self.profiles = last_use, log, profiles
         self.root = Path(store.root)
@@ -363,8 +365,7 @@ class ReadyMade:
                 row.update(uitkomst="overgeslagen", reden="origineel niet gevonden")
                 continue
             try:
-                with self.lock:
-                    result = self._make(data, profile, package, generate)
+                result = self._make(data, profile, package, generate)
                 percent, proof = match_info(result)
                 row["match"] = "" if percent is None else f"{percent}%"
                 if result.evidence_level not in PROVEN:  # measured, not put in the ready-made folder
@@ -402,8 +403,28 @@ class ReadyMade:
         (the user's AutoTuner corrects every file; see the memory note of 30 Nov 2026)."""
 
         options = self.options("kant-en-klaar.bin")
-        result = generate(data, profile, package, self.store.contracts(), test=True, **options)
+        result = self._generate(data, profile, package, options, generate)
         if not result.integrity["ready_for_use"]:
             self.store.set_contract(result.family_key, "FLASH_TOOL_CORRECTS_ON_WRITE", CONTRACT_EVIDENCE)
-            result = generate(data, profile, package, self.store.contracts(), test=True, **options)
+            result = self._generate(data, profile, package, options, generate)
         return result
+
+    def _generate(self, data: bytes, profile: str, package, options: dict, generate):
+        """In a worker process. In this process it needs the lock an upload needs too: opening a file waited
+        27 seconds for one ready-made tune (17 Dec 2026; the user wants 1 to 3 seconds, always)."""
+
+        contracts = self.store.contracts()
+
+        def here():
+            with self.lock:
+                return generate(data, profile, package, contracts, test=True, **options)
+
+        package_id = package_id_of(package)
+        if self.pool is None or package_id is None:
+            return here()
+        until = time.time() + WORKERS_WAIT
+        while self.pool.coming(package_id) and time.time() < until:
+            self.current = "wacht op de rekenhulpen"
+            if self.stop_event.wait(5):
+                break
+        return self.pool.make(data, profile, package_id, contracts, dict(options, test=True), here, keep=False)

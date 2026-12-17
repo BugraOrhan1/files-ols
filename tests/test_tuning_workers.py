@@ -69,6 +69,10 @@ class ChoicePoolTests(unittest.TestCase):
             self.assertEqual(made.output, self.pair.tuned)
             again = pool.make(self.pair.original, self.pair.profile, pid, None, options, lambda: self.fail("zelf"))
             self.assertIsNot(again, made)  # every asker its own copy
+            known = len(pool.asked)
+            once = dict(options, tuned=True)
+            pool.make(self.pair.original, self.pair.profile, pid, None, once, lambda: self.fail("zelf"), keep=False)
+            self.assertEqual(len(pool.asked), known)  # not kept in memory
             with self.assertRaises(GenerationRejected):
                 pool.make(b"\x00" * 4096, self.pair.profile, pid, None, options, lambda: self.fail("zelf"))
         finally:
