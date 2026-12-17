@@ -1457,6 +1457,25 @@ def is_signature_block(orig: bytes, tuned: bytes) -> bool:
             and not (_is_table(orig) or _is_table(tuned)))
 
 
+TOOL_MARKS = (b"NOREAD",)
+
+
+def is_foreign_field(start: int, orig: bytes, tuned: bytes) -> bool:
+    """Not a map: a checksum, a signature, a signature written into empty space at the end of a block, or the mark
+    a tuning tool leaves in empty space. 17 Dec 2026: pops of an Audi A3 1.4 TFSI (all maps placed) were refused
+    for a Golf 1.4 TSI because such a block of 132 bytes was counted as a map that could not be placed."""
+
+    if is_integrity_field(start, orig, tuned) or is_signature_block(orig, tuned):
+        return True
+    if len(set(orig)) != 1 or len(orig) != len(tuned):
+        return False
+    if any(mark in tuned for mark in TOOL_MARKS):
+        return True
+    size = len(orig)
+    return (SIGNATURE_BYTES[0] <= size <= SIGNATURE_BYTES[1] and -(start + size) % FIELD_BLOCK <= FIELD_SLACK
+            and len(set(tuned)) >= 0.85 * 256 * (1 - math.exp(-size / 256)) and not _is_table(tuned))
+
+
 def drop_signatures(data: bytes, output: bytearray, placed: list[dict[str, Any]],
                     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(placed without signature blocks, those blocks as fields).
@@ -1470,7 +1489,9 @@ def drop_signatures(data: bytes, output: bytearray, placed: list[dict[str, Any]]
     kept, fields = [], []
     for item in placed:
         start, end = item.get("start"), item.get("end")
-        if start is not None and end is not None and is_signature_block(bytes(data[start:end]), bytes(output[start:end])):
+        if start is not None and end is not None and (
+                is_signature_block(bytes(data[start:end]), bytes(output[start:end]))
+                or is_foreign_field(start, bytes(data[start:end]), bytes(output[start:end])) and end - start > 8):
             output[start:end] = data[start:end]
             fields.append({"start": item.get("donor_start", start), "length": end - start})
         else:
@@ -1486,7 +1507,7 @@ def split_integrity(missing: list[dict[str, Any]], edits: list[list[Any]],
     for item in missing:
         edit = None if item.get("present") else next(
             (e for e in edits if e[0] - 1 <= item["start"] <= e[0] and len(e[1]) // 2 <= item["length"] + 1), None)
-        found = edit is not None and is_integrity_field(edit[0], bytes.fromhex(edit[1]), bytes.fromhex(edit[2]))
+        found = edit is not None and is_foreign_field(edit[0], bytes.fromhex(edit[1]), bytes.fromhex(edit[2]))
         (fields if found else real).append(item)
     return real, fields
 

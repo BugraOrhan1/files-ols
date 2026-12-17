@@ -358,6 +358,12 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
                     learn_structure(root, workers=workers or 4, progress=status.say, stop=stop.is_set)
                 except Exception as exc:  # extra knowledge: never fails the update
                     status.say(f"Kaartstructuur overgeslagen: {exc}")
+                from . import nearby
+
+                try:  # index for the TEST tunes on map level; only what is new is read
+                    nearby.build(root, workers=workers or 4, say=status.say)
+                except Exception as exc:
+                    status.say(f"Index voor TEST-tunes overgeslagen: {exc}")
             if practice and not stop.is_set():
                 practise()
             if not continuous or stop.is_set():

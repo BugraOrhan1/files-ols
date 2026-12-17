@@ -69,6 +69,8 @@ def candidates(profiles: list[str], versions: list[dict], tests: list[str],
             out.append((f"{stage}+vmax", profile_label(f"{stage}+vmax") + TEST_SUFFIX))
     out += [(p, label) for label, p in version_choices(versions).items()]
     out += [(p, profile_label(p) + TEST_SUFFIX) for p in tests if p not in profiles]
+    if is_gearbox(family_key) and "stage3" not in profiles:
+        out.append(("stage3", profile_label("stage3") + TEST_SUFFIX))
     # Stage + Pop & Bang wherever the stage is (the user, 4 Dec 2026: the combinations stay next to the separate
     # tunings). After its parts, so a part that cannot be made settles the combination at once (part_failed).
     have = {p for p, _label in out}

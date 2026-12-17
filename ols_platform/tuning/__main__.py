@@ -100,6 +100,8 @@ def build_parser() -> argparse.ArgumentParser:
     rules.add_argument("--json", action="store_true")
     lst = sub.add_parser("learn-structure", help="Kaarten van alle voorbeelden herkennen aan hun opbouw.")
     lst.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    nby = sub.add_parser("nearby-index", help="Index voor TEST-tunes op kaartniveau bijwerken (extra's en bakken).")
+    nby.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     pro = sub.add_parser("propose", help="Kaartvoorstel (CSV/JSON, geen flashbestand) voor software zonder voorbeeld.")
     pro.add_argument("original", type=Path)
     pro.add_argument("--profile", default="stage1")
@@ -248,6 +250,11 @@ def main(argv: list[str] | None = None) -> int:
         from .consensus import learn_structure
 
         learn_structure(store.root, args.workers)
+        return 0
+    if args.command == "nearby-index":
+        from .nearby import build
+
+        print(json.dumps(build(store.root, workers=args.workers, say=print), ensure_ascii=False))
         return 0
     if args.command == "propose":
         from .consensus import write_proposal

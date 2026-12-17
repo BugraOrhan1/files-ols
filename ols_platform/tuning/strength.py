@@ -181,6 +181,52 @@ def test_allowed(profile: str) -> bool:
     return not EMISSION_PARTS.intersection(base.split("+"))
 
 
+def _nearby(data: bytes, profile_name: str, package, contracts, refused, options: dict[str, Any]):
+    """A TEST from an example that is the same only in and around its maps (``nearby``), or a combination of which
+    the stage is made as usual and the extra that way. None when there is none or the file may be tuned already."""
+
+    from . import nearby
+    from .compose import parts_of
+    from .generate import FINAL_CODES, GenerationRejected, _by_transfer, _compose, _generate_single, _library_original
+    from .maps import store_root_of
+
+    base, at, _pair = profile_name.partition("@")
+    parts = parts_of(base)
+    extras = [p for p in parts if p in nearby.ENGINE] or [base]
+    if at or nearby.load(store_root_of(package)) is None \
+            or not any(nearby.kind_of(p, g) for p in extras for g in (False, True)):
+        return None
+    single = {k: options.get(k) for k in ("hint", "min_similarity", "min_coverage", "family_floor")}
+    try:  # a tuned file never gets a TEST; the plain Stage 1 knows best whether it is one
+        _generate_single(data, "stage1", package, contracts, **single)
+    except GenerationRejected as exc:
+        if exc.code.startswith("input_") or exc.code in FINAL_CODES and not _library_original(data, package):
+            return None
+    made = []
+
+    def one(name: str, earlier):
+        # engine or gearbox needs no guess: places proven on both sides only exist in a file of the same kind
+        chosen = next((c for g in (False, True) if nearby.kind_of(name, g)
+                       for c in [nearby.make(data, name, package, g)] if c is not None), None)
+        if chosen is None:
+            raise earlier
+        result = _by_transfer(data, name, package, contracts, "", None, None, None, chosen=chosen)
+        result.notes.insert(0, nearby.note(chosen))
+        made.append(name)
+        return result
+
+    try:
+        result = _compose(data, base, parts, package, contracts, refused, single, otherwise=one) if parts \
+            else one(base, refused)
+    except GenerationRejected:
+        return None
+    if not made:  # nothing of it came this way: the ordinary refusal stands
+        return None
+    result.notes.insert(0, f"TEST: {profile_label(base)} is voor dit bestand niet bewezen ({refused.message})")
+    result.evidence_level = "TEST"
+    return result
+
+
 def make_test(data: bytes, profile_name: str, package, contracts, refused, options: dict[str, Any]):
     """A TEST tune for a profile the library cannot prove for this file."""
 
@@ -203,6 +249,9 @@ def make_test(data: bytes, profile_name: str, package, contracts, refused, optio
                 or exc.code.startswith("input_"):
             raise
         wide_refusal = exc
+    near = _nearby(data, profile_name, package, contracts, refused, options)
+    if near is not None:
+        return near
     try:  # last try: by map name through the damos (other software of the same ECU type)
         from .damos_test import as_result
 

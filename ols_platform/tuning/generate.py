@@ -1226,7 +1226,9 @@ def _library_original(data: bytes, package) -> bool:
 
 
 def _compose(data: bytes, profile_name: str, parts: list[str], package, contracts: dict | None,
-             earlier: GenerationRejected, options: dict[str, Any]) -> GenerationResult:
+             earlier: GenerationRejected, options: dict[str, Any], otherwise=None) -> GenerationResult:
+    """``otherwise(name, refusal)``: another way to make a separate part that was refused (a TEST)."""
+
     made: dict[str, GenerationResult | GenerationRejected] = {}
 
     def piece(name: str) -> GenerationResult | GenerationRejected:
@@ -1235,6 +1237,11 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
                 made[name] = _generate_single(data, name, package, contracts, **options)
             except GenerationRejected as exc:
                 made[name] = exc
+                if otherwise is not None and "+" not in name and exc.code not in FINAL_CODES:
+                    try:
+                        made[name] = otherwise(name, exc)
+                    except GenerationRejected:
+                        pass
         return made[name]
 
     failure: GenerationRejected | None = None

@@ -193,7 +193,9 @@ class GearboxTests(unittest.TestCase):
         found = C.candidates(["stage1", "launch_control", "gearbox", "e85", "pop_bang"], [], ["vmax"], "DQ250|1048576")
         self.assertEqual(found, [("stage1", "Versnellingsbak: Stage 1"),
                                  ("launch_control", "Versnellingsbak: Launch control"),
-                                 ("gearbox", "Versnellingsbak-tune")])
+                                 ("gearbox", "Versnellingsbak-tune"),
+                                 # always tried, shown only when it can be made (17 Dec 2026)
+                                 ("stage3", "Versnellingsbak: Stage 3 (TEST)")])
 
 
 class PracticeMemoryTests(unittest.TestCase):
