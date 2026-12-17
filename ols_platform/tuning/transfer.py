@@ -30,6 +30,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from . import fast_search
 from .learn import _roughness, _words
 from .maps import load_records, locate, store_root_of, uses_map_knowledge
 from .package import ANCHOR_SIZE, FP_SAMPLES, fingerprint
@@ -217,7 +218,7 @@ def shifted_similarity(data: bytes, anchor_blob: bytes, give_up_below: float = 0
     for index, snippet in enumerate(snippets, 1):
         hit = seen.get(snippet)
         if hit is None:
-            hit = seen[snippet] = snippet in data
+            hit = seen[snippet] = not _absent(data, snippet) and snippet in data
         if hit:
             found += 1
         if index == quarter and found / quarter < give_up_below:
@@ -258,7 +259,13 @@ def prescreen(package, data: bytes) -> list[float]:
     memo = held["prescreen"]
     if memo is not None and memo[0] is package:
         return memo[1]
-    keys, starts, wanted = _anchor_index(package)
+    index = _anchor_index(package)
+    fast = fast_search.anchor_shares(package, data, index)
+    if fast is not None:
+        out = fast.tolist()
+        held["prescreen"] = (package, out)
+        return out
+    keys, starts, wanted = index
     found: set[int] = set()
     for shift in range(8):
         words = array("Q")
@@ -302,6 +309,7 @@ def prepare(package) -> None:
     _index(package)
     _anchor_index(package)
     _read_forms(package)
+    fast_search.prepare(package)
     strength_originals(package, "pop_bang", "hard")  # pops strengths and burble versions
 
 
@@ -359,9 +367,17 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
     shares = prescreen(package, data)
     held = _file_memo(data)
     if held["scores"] is None or held["scores"][0] is not package:
-        held["scores"] = (package, {})
-    scores = held["scores"][1]  # same-offset score per donor: the same for every choice of this file
-    for entry, share in zip(package.fingerprints(), shares):
+        held["scores"] = (package, {}, fast_search.same_offset_scores(package, len(data), input_fp.tobytes()))
+    scores, known = held["scores"][1:]  # same-offset score per donor: the same for every choice of this file
+    entries = package.fingerprints()
+    if known is None:
+        numbers = range(len(entries))
+    else:  # the donors that can end up in the list; all others are dropped below anyway
+        needed = fast_search.np.asarray(shares) >= PRESCREEN_SHARE * fast_search.np.minimum(
+            1.0, len(data) / fast_search.np.maximum(1, fast_search.originals(package).sizes))
+        numbers = fast_search.np.flatnonzero(needed | (known >= min(CANDIDATE_FLOOR, min_similarity))).tolist()
+    for number in numbers:
+        entry, share = entries[number], shares[number]
         if entry["original_sha256"] in exclude:
             continue
         if profile and profile not in entry.get("profiles", []):
@@ -375,7 +391,7 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
                 cross_size.append((min(1.0, share / expected), len(tokens & _donor_tokens(entry)) if tokens else 0,
                                    entry))
             continue
-        score = scores.get(id(entry))
+        score = scores.get(id(entry)) if known is None else float(known[number])
         if score is None:
             score = scores[id(entry)] = fast_similarity(input_value, input_words, _donor_print(cache, entry))
         stage1.append((score, len(tokens & _donor_tokens(entry)) if tokens else 0, entry))
@@ -493,7 +509,7 @@ def _identity_confirmed_now(package, data: bytes) -> dict[str, str]:
             cache[token] = token_in(token, data)
         return cache[token]
 
-    for _family, variant in package.variants():
+    for _family, variant in fast_search.touched_variants(package, data):
         identity = {k: [t for t in v if _useful(t)] for k, v in (variant.get("identity") or {}).items()}
         sw_tokens = {t for f in IDENTITY_SW_FIELDS for t in identity.get(f, [])}
         if not sw_tokens or not all(present(t) for t in sw_tokens):

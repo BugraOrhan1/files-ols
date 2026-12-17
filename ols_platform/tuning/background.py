@@ -171,7 +171,7 @@ def publish_due(total: int, published: int, since: float, took: float,
 
 def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seconds: int = 1800,
                workers: int | None = None, practice: bool = True, practice_only: bool = False,
-               continuous: bool = False, pause_minutes: int = 30) -> int:
+               continuous: bool = False, pause_minutes: int = 30, unit: str | None = None) -> int:
     """Body of ``update-library``: scan all configured folders, publish
     intermediate packages, and always publish what was found at the end.
 
@@ -246,7 +246,7 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
         status.update(phase="oefenen", current={"source": "Oefenen", "done": 0, "found": 0})
         # A large library holds hundreds of thousands of examples: one round
         # practises for a limited time, so new projects keep being scanned.
-        run_practice(library, stop=stop, workers=workers, progress=status.say,
+        run_practice(library, stop=stop, workers=workers, progress=status.say, unit=unit,
                      max_seconds=None if practice_only else PRACTICE_SECONDS_PER_ROUND,
                      on_test=lambda done_count, total: status.update(
                          current={"source": "Oefenen", "done": done_count, "found": total}))

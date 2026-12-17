@@ -88,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     upd.add_argument("--pause-minutes", type=int, default=30, help="Pauze tussen rondes bij --continuous.")
     prc = sub.add_parser("practice", help="Oefenen: elk voorbeeld verbergen, opnieuw tunen en vergelijken.")
     prc.add_argument("--workers", type=int)
+    prc.add_argument("--unit", choices=("ecu", "tcu"), help="Alleen motor-ECU's of alleen versnellingsbakken oefenen.")
     lmp = sub.add_parser("learn-maps", help="Kaartkennis: kaartdefinities (assen) van alle tune-voorbeelden "
                                             "lezen, zodat kaarten ook in andere software gevonden worden.")
     lmp.add_argument("--py-ols", type=Path, help="Map met py-ols (standaard: instelling py_ols).")
@@ -231,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "practice":
         from .background import run_update
 
-        return run_update(store.root, workers=args.workers, practice_only=True)
+        return run_update(store.root, workers=args.workers, practice_only=True, unit=args.unit)
     if args.command == "learn-maps":
         from .maps import learn_maps
 
@@ -274,7 +275,10 @@ def main(argv: list[str] | None = None) -> int:
                   f"{len(rule['ecu_families'])} ECU-families)")
         return 0
     if args.command == "packages":
-        print(json.dumps({"active": store.active_id(), "packages": store.list_packages()}, indent=2))
+        from .fast_search import np
+
+        print(json.dumps({"active": store.active_id(), "numpy": np.__version__ if np else "ONTBREEKT: zoeken is traag",
+                          "packages": store.list_packages()}, indent=2))
         return 0
     if args.command == "rollback":
         print(f"Actief pakket: {store.rollback()}")

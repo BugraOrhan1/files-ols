@@ -22,6 +22,7 @@ from .identity import _useful, classify_input, library_key, remembered, token_in
 from .compose import PREVAILS, groupings, offered, parts_of, settle
 from .exact import known_versions
 from .ols_versions import pop_strength, profile_label, split_strength
+from .fast_search import touched_variants
 from .package import contract_for, is_named_label
 
 
@@ -96,7 +97,7 @@ def _select_variant_now(package, data: bytes) -> tuple[dict, dict, dict]:
     full = []
     recognized: dict[str, tuple[tuple[int, int], dict]] = {}
     partial = []
-    for family, variant in package.variants():
+    for family, variant in touched_variants(package, data):  # no token in the file: nothing to recognise
         ecu_tokens = [t for t in family["family_identity"].get("ecu_type", []) if _useful(t)]
         ecu_found = bool(ecu_tokens) and all(has(t) for t in ecu_tokens)
         result = check(variant["identity"])
@@ -509,7 +510,7 @@ def _matching_families(package, data: bytes) -> list[dict[str, Any]]:
 
     cache: dict[str, bool] = {}
     out = []
-    for family, variant in package.variants():
+    for family, variant in touched_variants(package, data):
         if variant["size"] != len(data):
             continue
         tokens = {t for values in variant["identity"].values() for t in values if _useful(t)}

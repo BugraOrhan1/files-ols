@@ -29,6 +29,7 @@ from . import SOFTWARE_VERSION
 from .identity import learn_identity
 from .learn import DEFAULT_SETTINGS, TrainingPair, diff_regions
 from .ols_versions import checksum_state, classify_profile, inspect_project, read_slot
+from .naming import learn_names, named_family
 from .package import (is_named_label, MAX_LEARNING_PAIRS, PackageBuilder, PackageStore, normalize_family_key,
                       normalize_family_label,
                       prepare_variant)
@@ -878,6 +879,22 @@ class Library:
         named = name_unknown_families(rows)
         if named:
             say(f"{named} voorbeelden zonder ECU-type ingedeeld: hetzelfde origineel staat elders met naam.")
+        try:
+            previous = self.store.load_active()
+        except ValueError:
+            previous = None
+        try:  # extra knowledge: never fails a training run
+            names = learn_names(self.root, previous, say)
+        except Exception as exc:
+            names = {}
+            say(f"ECU-typen zoeken overgeslagen: {exc}")
+        alike = 0
+        for row in rows:
+            family = named_family(row["family_key"], row["original_sha256"], names)
+            alike += family != row["family_key"]
+            row["family_key"] = family
+        if alike:
+            say(f"{alike} voorbeelden zonder ECU-type ingedeeld: bijna gelijke originelen noemen het type.")
         contaminated = contaminated_pairs(rows)
         if contaminated:
             say(f"{len(contaminated)} voorbeelden uitgesloten: hun origineel of tune staat elders andersom.")
@@ -902,10 +919,6 @@ class Library:
                 groups.setdefault(key, {}).setdefault(row["profile"], []).append(row["pair_id"])
         if not groups:
             raise ValueError("Nog geen bruikbare voorbeelden (Origineel + getunede versie) gevonden.")
-        try:
-            previous = self.store.load_active()
-        except ValueError:
-            previous = None
         cache_dir = self.root / "cache" / "variants"
         cache_dir.mkdir(parents=True, exist_ok=True)
         used_cache: set[str] = set()

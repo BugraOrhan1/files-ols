@@ -161,6 +161,10 @@ def _pairs(root: Path) -> list[tuple]:
     rows = db.execute("SELECT pair_id, original_sha256, tuned_sha256, profile, family_key, variant_key, "
                       "project_sha256 FROM pairs").fetchall()
     db.close()
+    from .naming import known_names, named_family
+
+    names = known_names(root)
+    rows = [(*r[:4], named_family(r[4], r[1], names), *r[5:]) for r in rows]
     return [r for r in rows if eligible_profile(r[3]) and family_label(r[4]) not in NO_FAMILY]
 
 

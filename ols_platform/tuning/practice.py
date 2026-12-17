@@ -239,10 +239,12 @@ _WORKER: dict[str, Any] = {}
 
 
 def _init_worker(store_root: str, package_path: str) -> None:
+    from .naming import known_names
     from .package import read_package
 
     _WORKER["root"] = Path(store_root)
     _WORKER["package"] = read_package(Path(package_path))
+    _WORKER["names"] = known_names(Path(store_root))
     _WORKER["key"] = (str(store_root), str(package_path))
 
 
@@ -251,12 +253,14 @@ def practice_pair(task: dict[str, Any]) -> dict[str, Any]:
 
     from .evaluate import compare_to_reference
     from .library import load_pair
+    from .naming import named_family
     from .transfer import transfer
 
     if _WORKER.get("key") != (str(task["store_root"]), str(task["package_path"])):  # never another library's
         _init_worker(task["store_root"], task["package_path"])
     started = time.monotonic()
     pair = load_pair(_WORKER["root"], task["pair_id"])
+    pair.family_key = named_family(pair.family_key, pair.record["original_sha256"], _WORKER["names"])
     result: dict[str, Any] = {"pair_id": pair.pair_id, "family_key": pair.family_key,
                               "variant_key": pair.variant_key, "profile": task["profile"]}
     try:
@@ -352,8 +356,10 @@ def practice_cores() -> int:
 
 def run_practice(library, *, max_tests: int | None = None, workers: int | None = None,
                  max_seconds: float | None = None, stop: threading.Event | None = None, progress: Callable[[str], None] | None = None,
-                 on_test: Callable[[int, int], None] | None = None) -> dict[str, Any]:
+                 on_test: Callable[[int, int], None] | None = None, unit: str | None = None) -> dict[str, Any]:
     """Practise on examples not yet tested with the current library version.
+
+    ``unit``: 'tcu' for the gearbox examples only, 'ecu' for the engines only.
 
     ``max_seconds`` ends the session in time (the rest is tested next time:
     tested examples are remembered per library version)."""
@@ -369,13 +375,21 @@ def run_practice(library, *, max_tests: int | None = None, workers: int | None =
         return {"tested": 0, "reason": "Nog geen bibliotheekversie."}
     package_path = library.store.packages_dir / f"{package.package_id}.olstune"
     rows = [
-        {"pair_id": r[0], "project_sha256": r[1], "original_sha256": r[2], "tuned_sha256": r[3], "profile": r[4]}
-        for r in db.execute("SELECT pair_id,project_sha256,original_sha256,tuned_sha256,profile FROM pairs")
+        {"pair_id": r[0], "project_sha256": r[1], "original_sha256": r[2], "tuned_sha256": r[3], "profile": r[4],
+         "family_key": r[5]}
+        for r in db.execute("SELECT pair_id,project_sha256,original_sha256,tuned_sha256,profile,family_key FROM pairs")
     ]
     hidden = linked_originals(rows)
     done = {r[0] for r in db.execute("SELECT pair_id FROM practice WHERE package_id=? AND version=?",
                                      (package.package_id, PRACTICE_VERSION))}
     todo = [r for r in rows if r["profile"] not in ("other", "original") and r["pair_id"] not in done]
+    if unit:
+        from .choices import is_gearbox
+        from .naming import known_names, named_family
+
+        names = known_names(library.root)
+        todo = [r for r in todo
+                if is_gearbox(named_family(r["family_key"], r["original_sha256"], names)) == (unit == "tcu")]
     todo.sort(key=lambda r: r["pair_id"])
     if max_tests is not None:
         todo = todo[:max_tests]

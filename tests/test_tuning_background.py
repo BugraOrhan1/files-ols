@@ -169,6 +169,8 @@ class PracticeTests(unittest.TestCase):
             library.train()
             timed_out = run_practice(library, workers=1, max_seconds=0)
             self.assertEqual((timed_out["tested"], timed_out["remaining"]), (0, 16))  # time limit per round
+            none = run_practice(library, workers=1, unit="tcu")
+            self.assertEqual((none["tested"], none["remaining"]), (0, 0))  # no gearbox among them
             first = run_practice(library, workers=2)
             self.assertEqual(first["tested"], 16)
             rows = library.db.execute("SELECT status, score, same_variant, donor_project FROM practice").fetchall()
