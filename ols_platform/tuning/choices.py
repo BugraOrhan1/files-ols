@@ -42,7 +42,7 @@ def pops_on_diesel(profile: str, family_key: str) -> bool:
 
 
 GEARBOX = re.compile(r"(?i)\bdq ?\d{3}|\bdl ?\d{3}|\bdsg\b|[5-9]hp ?\d*|\btcu|\begs ?\d*\b|\bvgs|\bal ?\d{3}\b|"
-                     r"getriebe|gearbox|\bdkg\b|\btemic\b|\bmm9gfh")
+                     r"\bvl ?\d{3}\b|getriebe|gearbox|\bdkg\b|\btemic\b|\bmm9gfh")
 GEARBOX_PREFIX = "Versnellingsbak: "
 ENGINE_ONLY = {"pop_bang", "burble", "vmax", "e85", "start_stop_off"}
 

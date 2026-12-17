@@ -452,6 +452,12 @@ def available_profiles(data: bytes, package, hint: str = "", min_similarity: flo
                        if v["variant_id"] == donors[0]["variant_id"]), None)
     profiles.extend(offered(profiles))
     profiles.extend(_strength_choices(package, profiles, same, donors))
+    if family is not None:
+        from .choices import is_gearbox
+
+        named = _named_family(data, package, family)
+        if is_gearbox(named["family_key"]):
+            family = named
     return family, variant, sorted(profiles, key=profile_sort_key)
 
 
@@ -495,8 +501,17 @@ def _named_family(data: bytes, package, family: dict[str, Any]) -> dict[str, Any
 
     A project without an ECU type says nothing about the ECU. The file does:
     when all numbers of a named software variant occur in it (the same proof
-    as for exact recognition), that variant's family is used."""
+    as for exact recognition), that variant's family is used. A gearbox file
+    that names its own type comes first: the RS4 ALx52 of 15 Dec 2026 was taken
+    for an engine because its examples carry no type."""
 
+    from .choices import is_gearbox
+    from .naming import marked_gearbox
+
+    if not is_gearbox(family["family_key"]):
+        marked = marked_gearbox(data)
+        if marked:
+            return dict(family, family_key=f"{marked}|{len(data)}", ecu_type=marked)
     if is_named_label(family["family_key"].rpartition("|")[0]):
         return family
     named = {f["family_key"]: f for f in _matching_families(package, data)

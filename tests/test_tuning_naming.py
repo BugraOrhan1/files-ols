@@ -71,5 +71,19 @@ class LearnNames(unittest.TestCase):
         self.assertEqual(naming.named_family("onbekend|10", "ub", names), "onbekend|10")
 
 
+class GearboxMarkTests(unittest.TestCase):
+    def test_the_type_a_gearbox_file_names_itself(self):
+        from ols_platform.tuning.choices import is_gearbox
+        from ols_platform.tuning.generate import _named_family
+        from ols_platform.tuning.naming import marked_gearbox
+
+        for text, kind in ((b"EV_TCMALX52011", "AL552"), (b"EV_TCMAL55121", "AL551"), (b"EV_TCMDQ38106", "DQ381"),
+                           (b"EV_TCMDL50102", "DL501"), (b"EV_ECM20TFS", None), (b"TCMALX52", None)):
+            self.assertEqual(marked_gearbox(b"\x00" * 9 + text + b"\x00" * 9), kind, text)
+        family = _named_family(b"\x00002013EV_TCMALX52011", None, {"family_key": "onbekend|3145728", "ecu_type": "onbekend"})
+        self.assertEqual((family["family_key"], family["ecu_type"]), ("AL552|21", "AL552"))
+        self.assertTrue(is_gearbox(family["family_key"]))
+
+
 if __name__ == "__main__":
     unittest.main()
