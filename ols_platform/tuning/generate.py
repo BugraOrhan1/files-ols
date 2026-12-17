@@ -737,12 +737,9 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
     for item in outcome["placed"]:
         how_counts[item["how"]] = how_counts.get(item["how"], 0) + 1
     pair = outcome["pair"]
-    from .transfer import SAME_SOFTWARE_SIMILARITY
+    from .transfer import same_software
 
-    same_software = (donor.get("identity_confirmed") == "full" or (
-        not donor.get("cross_size")
-        and donor.get("same_offset_similarity", donor["similarity"]) >= SAME_SOFTWARE_SIMILARITY))
-    status = VERIFIED if same_software and outcome["coverage"] >= 1.0 else PARTIAL
+    status = VERIFIED if same_software(donor) and outcome["coverage"] >= 1.0 else PARTIAL
     notes = [
         f"Overgezet van {donor.get('vehicle') or 'project'} ({donor.get('project', '')}): "
         f"{donor['similarity']:.1%} gelijk aan uw bestand"

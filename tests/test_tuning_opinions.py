@@ -54,8 +54,9 @@ class OutlierTests(unittest.TestCase):
         self.assertLess(found[1]["distance"], found[3]["distance"])
         self.assertIsNone(tr.against_others(self.BASE, [self.tune(100), self.tune(400)]))  # too few to compare
 
-    def choose(self, profile, ups, **donor):
-        answers = [{"status": "ok", "output": self.tune(u), "donor": {"original_sha256": f"d{i}", "similarity": 0.99}}
+    def choose(self, profile, ups, others=1.0, **donor):
+        answers = [{"status": "ok", "output": self.tune(u),
+                    "donor": {"original_sha256": f"d{i}", "similarity": others}}
                    for i, u in enumerate(ups[1:])] + [{"status": "failed"}] * 9
         mine = {"output": self.tune(ups[0]), "donor": dict({"original_sha256": "me", "similarity": 1.0}, **donor)}
         with mock.patch.object(tr, "transfer", side_effect=answers):
@@ -66,6 +67,10 @@ class OutlierTests(unittest.TestCase):
         self.assertEqual((chosen["output"], opinion["over_cells"]), (self.tune(110), 0))
         chosen, _opinion = self.choose("pop_bang", (400, 100, 110, 120))
         self.assertEqual(chosen["output"], self.tune(400))  # measured on stages only
+
+    def test_other_software_never_replaces_exactly_this_software(self):
+        chosen, opinion = self.choose("stage1", (400, 100, 110, 120), others=0.99)
+        self.assertEqual((chosen["output"], opinion["over_cells"]), (self.tune(400), 128))  # kept, and reported
 
     def test_what_drove_on_this_car_stays_and_is_still_reported(self):
         chosen, opinion = self.choose("stage1", (400, 100, 110, 120), car_proven="reed goed")
@@ -201,7 +206,7 @@ class OpinionTests(unittest.TestCase):
         self.assertFalse(run([DOWN])[0]["contradicted"])
 
     def test_the_tune_the_others_agree_with_is_used(self):
-        result, _ = run([DOWN, DOWN_B])  # mine is the odd one out
+        result, _ = run([DOWN, DOWN_B], [1.0] * 2)  # mine is the odd one out
         self.assertIn(result["chosen"]["output"], (DOWN, DOWN_B))
         self.assertTrue(result["replaced_first"])
         result, _ = run([UP_B, DOWN])
