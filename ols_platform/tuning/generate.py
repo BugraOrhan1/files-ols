@@ -457,7 +457,11 @@ def available_profiles(data: bytes, package, hint: str = "", min_similarity: flo
 
         named = _named_family(data, package, family)
         if is_gearbox(named["family_key"]):
+            from .stage_plus import PROFILE, is_dq381
+
             family = named
+            if not is_dq381(named["family_key"]):  # the user, 17 Dec 2026: not for the DQ381
+                profiles.append(PROFILE)
     return family, variant, sorted(profiles, key=profile_sort_key)
 
 
@@ -766,7 +770,7 @@ def _by_transfer(data: bytes, profile_name: str, package, contracts: dict | None
         f"Overgezet van {donor.get('vehicle') or 'project'} ({donor.get('project', '')}): "
         f"{donor['similarity']:.1%} gelijk aan uw bestand"
         + (f" (op dezelfde positie {donor['same_offset_similarity']:.0%}, rest verschoven)"
-           if not donor.get("trusted")
+           if not donor.get("trusted") and not donor.get("around")
            and donor.get("same_offset_similarity", donor["similarity"]) + 0.01 < donor["similarity"] else "")
         + f"; versie '{pair.get('tuned_version_name') or profile_label(profile_name)}'.",
         f"{len(outcome['placed'])} van {len(pair['edits'])} wijzigingen geplaatst ("
@@ -1315,6 +1319,31 @@ def _generate_single(data: bytes, profile_name: str, package, contracts: dict | 
     return result
 
 
+def _stage_plus(data: bytes, package, contracts: dict | None, hint: str, min_similarity: float | None,
+                min_coverage: float | None, family_floor: dict[str, float] | None,
+                avoid: frozenset[str]) -> GenerationResult:
+    """'Stage 1+' of a gearbox, see :mod:`.stage_plus`. A file the plain Stage 1 finds tuned stays refused."""
+
+    from . import stage_plus
+
+    try:
+        _generate_single(data, "stage1", package, contracts, hint=hint, min_similarity=min_similarity,
+                         min_coverage=min_coverage, family_floor=family_floor)
+    except GenerationRejected as exc:
+        if exc.code in FINAL_CODES or exc.code.startswith("input_"):
+            raise
+    chosen = stage_plus.make(data, package, {a.split(":", 1)[1] for a in avoid if a.startswith("orig:")})
+    if chosen is None:
+        raise GenerationRejected("no_stage_plus", "Stage 1+ kan niet: geen echte baktune met hogere koppelgrenzen en "
+                                 "sneller schakelen past volledig op dit bestand.")
+    result = _by_transfer(data, stage_plus.PROFILE, package, contracts, "", None, None, None, chosen=chosen)
+    result.notes.append("Stage 1+: een echte tune van een tuner voor deze bak met hogere koppelgrenzen en sneller "
+                        "schakelen. Elke wijziging staat op dezelfde fabriekswaarden en is van twee kanten bevestigd."
+                        + (" De gelijkenis is gemeten in en rond de aangepaste plekken, niet over het hele bestand."
+                           if chosen["donor"]["around"] else ""))
+    return result
+
+
 def _trusted_instead(data: bytes, profile_name: str, package, contracts: dict | None,
                      result: GenerationResult) -> GenerationResult:
     """``result``, or the tune of a trusted tuner for the same software number (other versions stay to be had as
@@ -1340,6 +1369,8 @@ def _generate_single_now(data: bytes, profile_name: str, package, contracts: dic
     if classification.kind != "raw_image":
         raise GenerationRejected(f"input_{classification.kind}", classification.message)
     base, strength = split_strength(profile_name)
+    if strength == "plus":
+        return _stage_plus(data, package, contracts, hint, min_similarity, min_coverage, family_floor, avoid)
     if strength:
         # Only versions tuners named this way (e.g. 'pops hard'); the learned
         # tune of the software variant mixes all strengths, so it is skipped.

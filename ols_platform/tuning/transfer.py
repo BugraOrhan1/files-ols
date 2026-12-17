@@ -311,6 +311,11 @@ def prepare(package) -> None:
     _read_forms(package)
     fast_search.prepare(package)
     strength_originals(package, "pop_bang", "hard")  # pops strengths and burble versions
+    from . import stage_plus, trusted
+
+    stage_plus.examples(package)
+    for profile in trusted.PROFILES:
+        trusted.examples(package, profile)
 
 
 def rank_donors(package, data: bytes, hint: str = "", profile: str | None = None,

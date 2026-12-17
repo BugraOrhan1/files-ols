@@ -263,6 +263,8 @@ def split_strength(profile: str) -> tuple[str, str | None]:
 
 def profile_label(profile: str) -> str:
     profile, strength = split_strength(profile)
+    if strength == "plus":
+        return f"{profile_label(profile)}+"
     if strength:
         return f"{profile_label(profile)} ({STRENGTH_LABELS.get(strength, strength)})"
     if profile in ("original", "other"):
