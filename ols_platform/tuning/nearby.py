@@ -153,6 +153,7 @@ def _rows(root: Path) -> list[list[Any]]:
     from .audit import rejected
     from .choices import is_gearbox, pops_on_diesel
     from .naming import known_names, named_family
+    from .package import is_named_label
     from .stage_plus import is_plus
 
     names, refused, seen, out = known_names(root), rejected(root), set(), []
@@ -161,10 +162,19 @@ def _rows(root: Path) -> list[list[Any]]:
     try:
         rows = db.execute("SELECT pair_id, original_sha256, tuned_sha256, family_key, profile, tuned_version_name FROM "
                           f"pairs WHERE profile IN ({','.join('?' * len(wanted))}) ORDER BY pair_id", wanted).fetchall()
+        # the very same original in a project that does name the ECU: 68,042 examples of projects without a type
+        # (18 Dec 2026); a gearbox among them counted as an engine and its Stage 1 was left out
+        twins: dict[str, set[str]] = {}
+        for sha, family in db.execute("SELECT DISTINCT original_sha256, family_key FROM pairs"):
+            if is_named_label(family.rpartition("|")[0]):
+                twins.setdefault(sha, set()).add(family)
     finally:
         db.close()
     for pair_id, sha, tuned, family, profile, name in rows:
         family = named_family(family, sha, names)
+        same = twins.get(sha)
+        if same and not is_named_label(family.rpartition("|")[0]) and len({is_gearbox(f) for f in same}) == 1:
+            family = min(same)
         gearbox = is_gearbox(family)
         if profile not in (GEARBOX if gearbox else ENGINE) or pair_id in refused or (sha, tuned) in seen \
                 or not allowed(name, profile) or pops_on_diesel(profile, family):
@@ -334,6 +344,7 @@ def places(index: Index, data: bytes, kind: str, skip: set[str] = frozenset(), l
     first, last = index.kinds[kind]
     shift, far = _shifts(index, data, first, last)
     g0, e0, e1 = int(index.group_from[first]), int(index.edit_from[first]), int(index.edit_from[last])
+    shift, named = _unnamed(index, shift, far, first, last, len(data))
     length = np.asarray(index.length[e0:e1]).astype(np.int64)
     example = np.repeat(np.arange(last - first), np.diff(index.edit_from[first:last + 1]))
     group = np.asarray(index.group[e0:e1]) + np.asarray(index.group_from[first:last])[example] - g0
@@ -345,21 +356,49 @@ def places(index: Index, data: bytes, kind: str, skip: set[str] = frozenset(), l
         if index.rows[i][2] in skip:
             continue
         own = shift[int(index.group_from[i]) - g0:int(index.group_from[i + 1]) - g0].tolist()
-        done, missing, end, size, changed = [], [], 0, 0, 0
+        sure = named[int(index.group_from[i]) - g0:int(index.group_from[i + 1]) - g0].tolist()
+        done, missing, end, size, changed, unnamed = [], [], 0, 0, 0, 0
         for start, before, after, at in index.edits(i):
             here = -1 if own[at] == far else start + own[at]
             if here >= end and data[here:here + len(before)] == before:
                 done.append((start, here, before, after))
                 end = here + len(before)
                 size += len(before)
+                unnamed += 0 if sure[at] else len(before)
                 changed += sum(a != b for a, b in zip(before, after))
             else:
                 missing.append({"start": start, "length": len(before)})
         share = size / total[n]
         if share < least or (kind != "ecu:start_stop_off" and changed < MIN_BYTES):
             continue
-        out.append({"example": i, "coverage": float(share), "placed": done, "missing": missing})
-    return sorted(out, key=lambda f: -f["coverage"])
+        out.append({"example": i, "coverage": float(share), "placed": done, "missing": missing,
+                    "unnamed": unnamed / max(1, size)})
+    return sorted(out, key=lambda f: (-f["coverage"], f["unnamed"]))
+
+
+def _unnamed(index: Index, shift, far: int, first: int, last: int, size: int):
+    """Groups of changes that no unique data names get the place of the nearest group of their example that is
+    named, and the same place when none is and the file has the example's size. A gearbox holds its maps three
+    times over, byte for byte: nothing around them is unique (Audi A3 DQ200 0CW300041Q, 18 Dec 2026: all 17 groups
+    of a real Stage 1 stood on identical factory bytes at the same place and none was found). The factory bytes
+    must still be identical there, and the surroundings alike. Returns (shifts, which were named)."""
+
+    named = shift != far
+    if named.all():
+        return shift, named
+    g0 = int(index.group_from[first])
+    counts = np.diff(np.asarray(index.group_from[first:last + 1]).astype(np.int64))
+    example = np.repeat(np.arange(last - first), counts)
+    at = np.arange(len(shift))
+    before = np.maximum.accumulate(np.where(named, at, -1))
+    after = np.minimum.accumulate(np.where(named, at, len(shift))[::-1])[::-1]
+    safe_b, safe_a = np.maximum(before, 0), np.minimum(after, len(shift) - 1)
+    ok_b = (before >= 0) & (example[safe_b] == example)
+    ok_a = (after < len(shift)) & (example[safe_a] == example)
+    nearer_b = ok_b & (~ok_a | (at - before <= after - at))
+    same_size = (np.asarray(index.sizes[first:last], np.int64) == size)[example]
+    filled = np.where(nearer_b, shift[safe_b], np.where(ok_a, shift[safe_a], np.where(same_size, 0, far)))
+    return np.where(named, shift, filled), named
 
 
 def kind_of(profile: str, gearbox: bool) -> str | None:
@@ -419,6 +458,7 @@ def make(data: bytes, profile: str, package, gearbox: bool, skip: set[str] = fro
                  "tuned_sha256": tuned_sha, "tuned_version_name": name, "edits": edits},
         "integrity_fields": [], "attested": None, "attested_against_donor": False,
         "output_sha256": hashlib.sha256(best["output"]).hexdigest(),
+        "unnamed": best["unnamed"],
         "donor": dict(entry, similarity=min(0.999, best["alike"]), around=True, same_offset_similarity=0.0,
                       nearby=len(pool), cross_size=entry["size"] != len(data)),
         "placed": [{"start": here, "end": here + len(after), "donor_start": start,
@@ -429,6 +469,9 @@ def make(data: bytes, profile: str, package, gearbox: bool, skip: set[str] = fro
 
 def note(chosen: dict[str, Any]) -> str:
     return (f"TEST op kaartniveau: het bestand lijkt als geheel niet genoeg op een voorbeeld, maar {chosen['coverage']:.0%} "
-            "van de wijzigingen staat op dezelfde fabriekswaarden en is van twee kanten bevestigd. De gelijkenis "
+            "van de wijzigingen staat op dezelfde fabriekswaarden"
+            + (" en is van twee kanten bevestigd" if not chosen.get("unnamed") else
+               f"; {chosen['unnamed']:.0%} daarvan is geplaatst naast de plekken die wel bevestigd zijn of op dezelfde "
+               "plek als in het voorbeeld, omdat de omgeving meermaals in het bestand staat") + ". De gelijkenis "
             f"({chosen['donor']['similarity']:.1%}) is gemeten in en rond de aangepaste plekken, niet over het hele "
             "bestand. Eerst op de auto testen.")
