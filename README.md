@@ -1,5 +1,7 @@
 # WinOLS project indexer
 
+> Nieuw in dit project (mens of AI)? Lees eerst `OVERDRACHT_AI.md` (waar alles staat, testen, bouwen, live zetten, vaste regels) en daarna `UITLEG.md` (hoe het programma werkt).
+
 This is a new, local-first application in this workspace. The first release
 provides a Python CLI and local dashboard, a SQLite project index, a
 parser adapter for a separately installed/cloned `py-ols`, and a read-only
