@@ -417,6 +417,11 @@ def _apply_region(region: dict[str, Any], data: bytes, settings: dict[str, Any])
     return bytes(out), "+".join(sorted(methods)) or "exact", []
 
 
+UNKNOWN_GEARBOX = ("Dit is een versnellingsbak ({type}) waarvan nog geen voorbeeld in de bibliotheek staat. Er is "
+                   "geen tuning voor te maken: het dichtstbijzijnde bestand in de bibliotheek is van een motor. Voeg "
+                   "eerst een origineel met getunede versie van deze bak toe.")
+
+
 def available_profiles(data: bytes, package, hint: str = "", min_similarity: float | None = None,
                        family_floor: dict[str, float] | None = None) -> tuple[dict | None, dict | None, list[str]]:
     """Profiles for this file: those of its exact software variant plus those
@@ -454,7 +459,12 @@ def available_profiles(data: bytes, package, hint: str = "", min_similarity: flo
     profiles.extend(_strength_choices(package, profiles, same, donors))
     if family is not None:
         from .choices import is_gearbox
+        from .naming import marked_zf
 
+        zf = marked_zf(data)
+        if zf and not is_gearbox(family["family_key"]) and is_named_label(family["family_key"].rpartition("|")[0]):
+            # the file says it is a ZF gearbox, the nearest library file is an engine: nothing of it may be used
+            raise GenerationRejected("input_unknown_gearbox", UNKNOWN_GEARBOX.format(type=zf[4:]))
         named = _named_family(data, package, family)
         if is_gearbox(named["family_key"]):
             from .stage_plus import PROFILE, is_dq381
@@ -510,11 +520,11 @@ def _named_family(data: bytes, package, family: dict[str, Any]) -> dict[str, Any
     for an engine because its examples carry no type."""
 
     from .choices import is_gearbox
-    from .naming import is_type_name, marked_gearbox
+    from .naming import is_type_name, marked_gearbox, marked_zf
 
     label = family["family_key"].rpartition("|")[0]
     if not is_gearbox(family["family_key"]) and not is_type_name(label):  # an engine type stands: see marked_gearbox
-        marked = marked_gearbox(data)
+        marked = marked_gearbox(data) or marked_zf(data)
         if marked:
             return dict(family, family_key=f"{marked}|{len(data)}", ecu_type=marked)
     if is_named_label(family["family_key"].rpartition("|")[0]):

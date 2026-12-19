@@ -38,6 +38,20 @@ def is_type_name(label: str) -> bool:
 _GEARBOX_MARK = re.compile(rb"EV_TCM(DQ|DL|AL|VL)(X\d{2}|\d{3})")
 
 
+_ZF_MARK = re.compile(rb"ZFADINFO\*[ -~]{1,40}?\*[A-Z]{2,12}\*([0-9A-Z]{3,10})\*")
+
+
+def marked_zf(data: bytes) -> str | None:
+    """The type a ZF gearbox file names itself: 'ZFADINFO*ZCVA48RB_8HP3G_BMW_CV48A*BMW*8HP3G*' is a ZF 8HP3G
+    (8HP, third generation). Measured 19 Dec 2026: 'ZFADINFO' stands in ZF gearbox originals only; of 1,500
+    originals of other families the 4 that carry it are ZF gearboxes from projects without a type. A BMW 5
+    series 8HP3G of 4 MB was taken for an EDC17C50 engine and offered engine tunings: no example of that gearbox
+    is in the library, and an engine project of the same size was the nearest."""
+
+    found = _ZF_MARK.search(data)
+    return f"TCU ZF {found.group(1).decode()}" if found else None
+
+
 def marked_gearbox(data: bytes) -> str | None:
     """The gearbox type a Volkswagen group file names itself: 'EV_TCMALX52011' is an AL552, 'EV_TCMDQ38106' a
     DQ381. Measured 17 Dec 2026: in 840 of 1,813 gearbox originals and in 2 of 2,500 others (both without a

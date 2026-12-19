@@ -116,6 +116,19 @@ class TransferTests(unittest.TestCase):
             self.assertEqual(profiles, ["stage1"])
             self.assertEqual(generate(data, "stage1", package).output, make_stage1(data))
 
+    def test_zf_gearbox_file_next_to_an_engine_example_is_refused(self):
+        # BMW 5 series ZF 8HP3G, 19 Dec 2026: no example of that gearbox, the nearest file was an EDC17C50 engine
+        mark = b"ZFADINFO*ZCVA48RB_8HP3G_BMW_CV48A*BMW*8HP3G*E26_42*TDG1_TC500*20190415"
+        data = bytearray(with_other_sw(self.pair.original))
+        data[-len(mark) - 16:-16] = mark
+        family, _v, profiles = available_profiles(with_other_sw(self.pair.original), self.package)
+        self.assertEqual(profiles, ["stage1"])
+        self.assertFalse(family["family_key"].startswith("onbekend"), family["family_key"])
+        with self.assertRaises(GenerationRejected) as ctx:
+            available_profiles(bytes(data), self.package)
+        self.assertEqual(ctx.exception.code, "input_unknown_gearbox")
+        self.assertIn("8HP3G", ctx.exception.message)
+
 
 class RealTransferTests(unittest.TestCase):
     """Real BMW and VW exports with moved maps, as between software versions."""

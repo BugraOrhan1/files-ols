@@ -86,6 +86,21 @@ class GearboxMarkTests(unittest.TestCase):
         self.assertEqual((family["family_key"], family["ecu_type"]), ("AL552|21", "AL552"))
         self.assertTrue(is_gearbox(family["family_key"]))
 
+    def test_the_type_a_zf_gearbox_file_names_itself(self):
+        from ols_platform.tuning.choices import is_gearbox
+        from ols_platform.tuning.generate import _named_family
+        from ols_platform.tuning.naming import marked_zf
+
+        bmw = b"\x00ZFADINFO*ZCVA48RB_8HP3G_BMW_CV48A*BMW*8HP3G*E26_42*TDG1_TC500*20190415\x00"
+        self.assertEqual(marked_zf(bmw), "TCU ZF 8HP3G")
+        self.assertEqual(marked_zf(b"ZFADINFO*AUAM16F0*AUDI*8HPTU*E26_39*TCU_2_3_52*"), "TCU ZF 8HPTU")
+        self.assertIsNone(marked_zf(b"\x00ZFADINFO\x00 BMW 8HP3G"))
+        engine = {"family_key": "EDC17C50|4194304", "ecu_type": "EDC17C50"}
+        self.assertIs(_named_family(bmw, None, engine), engine)  # a named engine never becomes a gearbox here
+        family = _named_family(bmw, None, {"family_key": "onbekend|4194304", "ecu_type": "onbekend"})
+        self.assertEqual(family["ecu_type"], "TCU ZF 8HP3G")
+        self.assertTrue(is_gearbox(family["family_key"]))
+
 
 if __name__ == "__main__":
     unittest.main()
