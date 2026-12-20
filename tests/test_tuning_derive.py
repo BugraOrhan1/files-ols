@@ -64,6 +64,14 @@ class DeriveTests(unittest.TestCase):
             mixed = [row(f"stage1+{extra}+vmax", "combo"), row(f"stage1+{extra}", "base")]
             self.assertEqual(D.candidates(mixed, diesel), [], extra)
 
+    def test_attempt_is_retried_when_bases_change_even_if_count_is_equal(self):
+        combination = {"pair_id": "combo"}
+        first = [{"pair_id": "base-a"}, {"pair_id": "base-b"}]
+        second = [{"pair_id": "base-a"}, {"pair_id": "base-c"}]
+        self.assertEqual(D.attempt_key("vmax", combination, first), D.attempt_key("vmax", combination, first))
+        self.assertNotEqual(D.attempt_key("vmax", combination, first), D.attempt_key("vmax", combination, second))
+        self.assertNotEqual(D.attempt_key("vmax", combination, first), D.attempt_key("pop_bang", combination, first))
+
     def test_a_derived_name_keeps_its_tuning(self):
         name = D.derived_name("vmax", "Stage 1 + Vmax 300 km/h", "Stage 1")
         self.assertEqual(classify_profile(name), "vmax")

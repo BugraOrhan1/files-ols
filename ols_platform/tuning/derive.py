@@ -101,6 +101,19 @@ def candidates(rows: list[dict[str, Any]], is_diesel: Callable[[str], bool]) -> 
     return out
 
 
+def attempt_key(part: str, combination: dict, bases: list[dict]) -> str:
+    """Retry a failed comparison whenever the actual base examples change.
+
+    Counting bases alone misses replacements and changes in their ordering.
+    Version the key when the comparison rules change so old failures do not
+    permanently hide newly discoverable examples.
+    """
+
+    identities = "\0".join(b["pair_id"] for b in bases)
+    digest = hashlib.sha256(identities.encode("utf-8")).hexdigest()[:24]
+    return f"v2:{combination['pair_id']}:{part}:{digest}"
+
+
 def derive_all(root: Path, progress: Callable[[str], None] | None = None,
                stop: Callable[[], bool] | None = None, limit: int | None = None) -> dict[str, int]:
     """Store every clean derived pair of the library at ``root``; {'part': new pairs}. Runs again safely: an
@@ -132,8 +145,8 @@ def derive_all(root: Path, progress: Callable[[str], None] | None = None,
             cache: dict[str, bytes] = {}
             done_parts: set[str] = set()
             for part, combo_row, bases in todo:
-                # with another number of base versions the combination is looked at again
-                mark = f"{combo_row['pair_id']}:{part}:{len(bases)}"
+                # Retry when the actual examples or comparison rules change.
+                mark = attempt_key(part, combo_row, bases)
                 if part in done_parts or mark in tried:
                     continue
                 if stop and stop():
