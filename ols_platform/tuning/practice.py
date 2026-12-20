@@ -475,13 +475,16 @@ def _floor(results: list[tuple[float, float]]) -> float | None:
     tested = sorted((s, score) for s, score in results if s is not None)
     if not any(score < GOOD_SCORE for _s, score in tested):
         return None
-    for i, (sim, _score) in enumerate(tested):
-        rest = tested[i:]
+    # A threshold includes every observation at that similarity. Never drop a
+    # failed result merely because it ties with a successful one.
+    for sim in sorted({s for s, _ in tested}):
+        rest = [(s, score) for s, score in tested if s >= sim]
         if len(rest) < MIN_TESTS_FOR_FLOOR:
             return None
         good = sum(1 for _s, score in rest if score >= GOOD_SCORE)
         if good / len(rest) >= 0.95:
-            return round(sim, 4) if i > 0 else None
+            return round(sim, 4) if sim > tested[0][0] else None
+
     return None
 
 
@@ -489,26 +492,44 @@ def write_stats(root: Path, db: sqlite3.Connection, package_id: str | None = Non
     families: dict[str, dict[str, Any]] = {}
     per_family: dict[str, list[tuple[float, float]]] = defaultdict(list)
     _ensure_columns(db)
-    for fk, status, score, sim, same, direction in db.execute(
-            "SELECT family_key,status,score,similarity,same_variant,direction_agreement FROM practice WHERE version=?",
-            (PRACTICE_VERSION,)):
-        f = families.setdefault(fk, {"tests": 0, "ok": 0, "good": 0, "score_sum": 0.0, "other_software": 0,
-                                     "other_software_good": 0, "placed": 0, "other_software_placed": 0})
-        f["tests"] += 1
+    profiles: dict[str, dict[str, dict[str, Any]]] = {}
+    query = ("SELECT family_key,profile,status,score,similarity,same_variant,direction_agreement,"
+             "placement_precision,placement_recall FROM practice WHERE version=?")
+    params: tuple = (PRACTICE_VERSION,)
+    if package_id is not None:
+        query += " AND package_id=?"
+        params += (package_id,)
+
+    def empty() -> dict[str, Any]:
+        return {"tests": 0, "ok": 0, "good": 0, "score_sum": 0.0, "other_software": 0,
+                "other_software_good": 0, "placed": 0, "other_software_placed": 0}
+
+    for fk, profile, status, score, sim, same, direction, precision, recall in db.execute(query, params):
+        f = families.setdefault(fk, empty())
+        p = profiles.setdefault(fk, {}).setdefault(profile, empty())
+        good = status == "ok" and (score or 0) >= GOOD_SCORE
+        # Direction is only measured on shared cells. It cannot establish correct
+        # placement when most cells were missed or additional cells were changed.
+        placed = status == "ok" and (good or (direction is not None and direction >= SAFE_PLACEMENT
+                  and precision is not None and precision >= SAFE_PLACEMENT
+                  and recall is not None and recall >= SAFE_PLACEMENT))
+        for item in (f, p):
+            item["tests"] += 1
+            if status == "ok":
+                item["ok"] += 1
+                item["score_sum"] += score or 0.0
+                item["good"] += good
+                item["placed"] += placed
+                if same == 0:
+                    item["other_software"] += 1
+                    item["other_software_good"] += good
+                    item["other_software_placed"] += placed
         if status == "ok":
-            f["ok"] += 1
-            f["score_sum"] += score or 0.0
-            good = (score or 0) >= GOOD_SCORE
-            # Placement, not the tuner's exact values, decides whether a transfer is safe:
-            # a byte-exact copy is always correctly placed.
-            placed = good or (direction or 0) >= SAFE_PLACEMENT
             per_family[fk].append((sim, 1.0 if placed else 0.0))
-            f["good"] += good
-            f["placed"] += placed
-            if not same:
-                f["other_software"] += 1
-                f["other_software_good"] += good
-                f["other_software_placed"] += placed
+    for group in profiles.values():
+        for item in group.values():
+            item["average_score"] = round(item.pop("score_sum") / item["ok"], 4) if item["ok"] else 0.0
+            item.pop("score_sum", None)
     floors = {}
     for fk, f in families.items():
         f["average_score"] = round(f["score_sum"] / f["ok"], 4) if f["ok"] else 0.0
@@ -517,7 +538,7 @@ def write_stats(root: Path, db: sqlite3.Connection, package_id: str | None = Non
         f["learned_min_similarity"] = floor
         if floor is not None:
             floors[fk] = floor
-    stats = {"updated_at": _now(), "package_id": package_id, "families": families, "floors": floors,
+    stats = {"updated_at": _now(), "package_id": package_id, "families": families, "profiles": profiles, "floors": floors,
              "total_tests": sum(f["tests"] for f in families.values()),
              "total_good": sum(f["good"] for f in families.values()),
              "total_placed": sum(f["placed"] for f in families.values())}
@@ -540,23 +561,33 @@ def summary_line(stats: dict[str, Any]) -> str:
     if not total:
         return "Nog geen oefenresultaten."
     good = stats.get("total_good", 0)
-    text = f"{good} van {total} oefentests ({good / total:.0%}) gaven ≥99% dezelfde bytes als de echte tune"
+    text = f"{good} van {total} oefentests ({good / total:.0%}) scoorden ≥99% overeenkomst met de echte tune op gewijzigde 16-bitwaarden"
     if "total_placed" in stats:
         placed = stats["total_placed"]
-        text += f"; {placed} ({placed / total:.0%}) op de juiste kaarten in de juiste richting"
+        text += f"; {placed} ({placed / total:.0%}) voldoende overeenkomst in plaatsing en richting"
     return text + "."
 
 
-def family_line(stats: dict[str, Any], family_key: str) -> str | None:
-    f = stats.get("families", {}).get(family_key)
+def family_line(stats: dict[str, Any], family_key: str, profile: str | None = None) -> str | None:
+    if profile and "profiles" in stats:
+        from .ols_versions import profile_label, split_strength
+
+        base, _strength = split_strength(profile.partition("@")[0])
+        f = stats["profiles"].get(family_key, {}).get(base)
+        if not f or not f["tests"]:
+            return f"Nog geen oefenresultaten voor {profile_label(base)} op deze ECU."
+        subject = f"deze ECU en {profile_label(base)}"
+    else:
+        f = stats.get("families", {}).get(family_key)
+        subject = "deze ECU (alle tunings samen)"
     if not f or not f["tests"]:
         return None
-    text = (f"Oefenresultaat voor deze ECU: {f['good']} van {f['tests']} tests ≥99% gelijk aan de echte tune, "
+    text = (f"Oefenresultaat voor {subject}: {f['good']} van {f['tests']} tests ≥99% overeenkomst in gewijzigde waarden, "
             f"gemiddeld {f['average_score']:.1%}")
     if f.get("other_software"):
         text += f"; met andere software {f['other_software_good']} van {f['other_software']}"
     if "placed" in f:
-        text += f"; juist geplaatst: {f['placed']} van {f['tests']}"
+        text += f"; voldoende plaatsing en richting: {f['placed']} van {f['tests']}"
         if f.get("other_software"):
             text += f" (andere software {f['other_software_placed']} van {f['other_software']})"
     return text + "."

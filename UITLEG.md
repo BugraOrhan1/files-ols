@@ -61,13 +61,44 @@ burble / −15°). Een naam als "limiter" of een vaste snelheid telt niet als Vm
 Versies waarvan de naam niets zegt, worden niet als voorbeeld van een tuning gebruikt;
 ze helpen alleen om te zien of een bestand al bewerkt is.
 
+#### Herkende soorten en combinaties
+
+Voorbeelden zijn onder meer Stage 1–4, Pop & Bang, Vmax, launch control,
+hardcut, E85/Flex, start/stop, EGR-, DPF-, OPF-, AdBlue- en KAT OFF. Ook
+namen als Eco tuning, Anti-lag, No-lift/Flat shift en Map switching worden
+herkend. De lijst is niet uitputtend: een naam bewijst nooit wat daadwerkelijk
+in de versie is aangepast.
+
+Herkende onderdelen in één naam worden als één combinatie bewaard, bijvoorbeeld
+`Stage 1 + EGR OFF + DPF OFF + AdBlue OFF` of `Stage 2 + OPF OFF + KAT OFF`.
+Een echt combinatievoorbeeld heeft voorrang. Sommige bestaande, onafhankelijke
+functies kunnen ook uit losse voorbeelden worden samengevoegd als hun wijzigingen
+verenigbaar zijn; dit geldt niet automatisch voor alle onderdelen. Voor OFF en
+functies die programmacode of schakelaars kunnen bevatten wordt geen nieuwe
+TEST-tune bedacht of uit losse functies samengesteld. Een geschikt voorbeeld
+blijft noodzakelijk en de uitkomst moet gecontroleerd worden.
+
 ### 3.3 Losse voorbeelden (`binpairs.py`)
 
 In de map `voorbeelden` in de bibliotheek mogen losse `.bin`-bestanden staan.
 Een bestand waarvan de naam een tuning noemt, wordt gekoppeld aan het bestand in
 dezelfde map waar het het minst van verschilt: zelfde grootte, dezelfde
-identificatieteksten en hoogstens 10 % andere bytes. Tunes met emissie- of
-foutcode-verwijdering in de naam worden niet geleerd.
+identificatieteksten en hoogstens 10 % andere bytes. Tunes met EGR-, DPF-, OPF-,
+AdBlue- of KAT OFF worden ook geleerd. Een OFF-combinatie met expliciet DTC OFF
+in de naam wordt als combinatie geleerd, niet als losse OFF-tune; alleen DTC OFF
+wordt niet uit losse voorbeelden geleerd.
+
+Voor OFF-tunes blijft een passend echt voorbeeld nodig; er wordt geen TEST-tune
+bedacht. DPF en OPF zijn aparte profielen. Controleer altijd de naam en herkomst
+van het voorbeeld. Exact bekende OFF-versies zijn ook afzonderlijk te kiezen.
+Na een wijziging in de programmaversie moet de bibliotheek opnieuw worden
+geleerd; voor nieuwe losse voorbeelden moet ook opnieuw worden ingelezen.
+
+De kaartkennis die waarden van kaarten verplaatst of omrekent wordt niet op
+OFF-tunes toegepast: deze kunnen schakelaars of programmacode bevatten in plaats
+van gewone kaarten. Dat blokkeert het leren van voorbeelden en het reproduceren
+of zorgvuldig overzetten van hun wijzigingen niet. Onduidelijke namen en
+combinaties die niet expliciet zijn beschreven worden niet gegokt.
 
 ### 3.4 Afgeleide tunings (`derive.py`)
 
@@ -189,15 +220,21 @@ Per voorbeeld wordt vastgelegd:
   echte tune niet aanraakt;
 - **plaatsingsscore**: zijn de juiste *plekken* veranderd, los van de waarden.
 
-Samengevat per ECU-familie levert dat:
+Samengevat per ECU-familie en tuningsoort levert dat:
 
-- een slagingspercentage en gemiddelde match, zichtbaar voor de gebruiker;
-- een **geleerde ondergrens**: de laagste gelijkenis vanaf waar overdrachten de echte
-  tune voor minstens 99 % reproduceerden in minstens 95 % van de tests (minstens 5
-  tests). Onder die grens weigert het programma automatisch.
+- aantallen oefentests en gemiddelde celscore, ook apart voor de gekozen tuning;
+- plaatsing telt alleen mee als de celscore minimaal 99% is, of als zowel
+  plaatsingsprecisie, volledigheid als richting minimaal 90% zijn;
+- een **geleerde ondergrens** per familie als de beschikbare resultaten die
+  ondersteunen: minstens 95% voldoende plaatsing vanaf die gelijkenis, met
+  minstens vijf resultaten. Gelijke gelijkenis telt altijd samen.
 
-Oefenen maakt dus geen nieuwe tunes; het meet waar overzetten betrouwbaar is en
-stelt de grenzen daarop af. Het tempo is ± 4.300 tests per uur.
+Alleen resultaten van de huidige pakketversie worden samengevat. Een celscore
+staat een kleine afwijking toe en is geen bewijs dat een tune op een echte auto
+werkt. Een klein aantal tests geeft beperkte zekerheid; geen geleerde grens
+betekent niet dat de overdracht veilig is. Oefenen maakt geen nieuwe tunes: het
+meet overdrachten naar verborgen voorbeelden en helpt grenzen bepalen. Het tempo
+is ± 4.300 tests per uur.
 
 **Aantal processen.** De learner kiest zelf: hoogstens de helft van de
 processordraden min één (7 op deze pc), en niet meer dan in het geheugen past

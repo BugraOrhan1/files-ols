@@ -47,6 +47,24 @@ def library(root: Path, rows):
 
 
 class ReadyMadeTests(unittest.TestCase):
+    def setUp(self):
+        # These tests exercise the builder, not the host machine's available disk space.
+        patcher = mock.patch.object(R, "MIN_FREE_GB", 0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_stops_when_disk_space_is_low(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            library(root, [("SW_A", "MED17|16", "a" * 64, b"petrol-original!")])
+            builder = R.ReadyMade(Store(root), lambda: object(), lambda name: {}, threading.Lock(), lambda: 0.0,
+                                  profiles=("stage1+vmax",))
+            with mock.patch.object(R, "MIN_FREE_GB", 1), \
+                    mock.patch.object(R.shutil, "disk_usage", return_value=mock.Mock(free=0)), \
+                    mock.patch("ols_platform.tuning.generate.generate") as generate:
+                builder._loop()
+                generate.assert_not_called()
+
     def test_builds_proven_tunes_skips_diesel_pops_and_tuned_files_and_resumes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

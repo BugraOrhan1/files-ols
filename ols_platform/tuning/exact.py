@@ -10,8 +10,6 @@ from __future__ import annotations
 import hashlib
 from typing import Any
 
-from .consensus import eligible_profile
-
 
 def _index(package: Any) -> dict[str, list[dict[str, Any]]]:
     index = getattr(package, "_by_original", None)
@@ -35,7 +33,8 @@ def known_versions(data: bytes, package: Any) -> list[dict[str, Any]]:
     for entry in _index(package).get(sha, []):
         blob = package.load_variant(entry["variant_id"])
         for profile, pairs in blob["known_pairs"].items():
-            if not eligible_profile(profile):
+            # Exact named versions do not depend on map-consensus eligibility.
+            if profile in ("other", "original"):
                 continue
             for pair in pairs:
                 if pair.get("original_sha256") != sha or not pair["edits"]:

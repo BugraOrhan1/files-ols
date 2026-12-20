@@ -86,7 +86,7 @@ class Nearby(unittest.TestCase):
         for name in ("Pops and Bangs", "Crackles on Sport", "afgeleid:pop_bang: 'x' zonder 'y'", None):
             self.assertTrue(nearby.allowed(name, "pop_bang"), name)
         for name in ("Popcorn", "pops + DPF off", "pops cat off", "hardcut", "Pops 7200rpm", "P0420 pops",
-                     "nls multi map patch", "Pop & Bang Switchable"):
+                     "nls multi map patch", "Pop & Bang Switchable", "Pop & Bang flat shift"):
             self.assertFalse(nearby.allowed(name, "pop_bang"), name)
         self.assertFalse(nearby.allowed("LC + shift", "launch_control"))
         self.assertTrue(nearby._is_code(b"\xff" * 200, RNG.randbytes(200)))

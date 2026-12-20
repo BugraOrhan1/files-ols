@@ -116,7 +116,7 @@ class GenerateTests(unittest.TestCase):
         refused = g.GenerationRejected("no_similar_original", "geen voorbeeld")
         with self.assertRaises(g.GenerationRejected):
             self.run_generate([refused, result(TUNED)])  # not asked
-        for profile, error in (("dpf_off", refused), ("pop_bang", g.GenerationRejected("already_tuned", "al"))):
+        for profile, error in (("dpf_off", refused), ("opf_off", refused), ("pop_bang", g.GenerationRejected("already_tuned", "al"))):
             with self.assertRaises(g.GenerationRejected) as ctx:
                 _out, calls = self.run_generate([error, result(TUNED)], profile=profile, test=True)
             self.assertEqual(ctx.exception.code, error.code)
@@ -141,11 +141,11 @@ class GenerateTests(unittest.TestCase):
 
 class ChoiceTests(unittest.TestCase):
     def test_test_choices(self):
-        choices = test_choices(["stage1", "pop_bang", "dpf_off"])
+        choices = test_choices(["stage1", "pop_bang", "dpf_off", "opf_off"])
         self.assertEqual(choices[0], "stage2")
         self.assertNotIn("pop_bang", choices)
         self.assertIn("launch_control", choices)
-        self.assertFalse({"dpf_off", "egr_off", "cat_off"} & set(choices))
+        self.assertFalse({"dpf_off", "opf_off", "egr_off", "cat_off"} & set(choices))
         self.assertEqual(test_choices(["pop_bang"])[:2], ["stage1", "stage2"])
         self.assertEqual(test_choices([])[:3], ["stage1", "stage2", "pop_bang"])  # nothing of this car
 

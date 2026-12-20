@@ -2111,6 +2111,10 @@ def transfer(data: bytes, profile: str, package, *, hint: str = "", exclude: set
     ``status`` 'ok' (output, placed, donor, coverage) or 'failed' (reason)."""
 
     profile, strength = split_strength(profile)
+    from .maps import CODE_FEATURE_PARTS
+
+    if CODE_FEATURE_PARTS.intersection(profile.split("+")):
+        min_coverage = 1.0  # never produce only part of a code/switch feature
     donors = rank_donors(package, data, hint, profile, min_similarity, exclude, family_floor)
     if strength:  # only donors with a version of that strength, e.g. 'pops (hard)'
         allowed = strength_originals(package, profile, strength)

@@ -21,7 +21,7 @@ Stage 2 is never made by raising Stage 1 further: in 22,800 maps that both
 Stage 1 and Stage 2 of the same project change, Stage 2 goes further than
 Stage 1 in only 29 %; in 34 % it changes less (e.g. ignition with more boost).
 
-Emission-related tunes never get a TEST.
+Emission-related tunes and code/switch features never get a TEST.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ import struct
 from typing import Any
 
 from .learn import _roughness, _words
-from .maps import EMISSION_PARTS
+from .maps import NO_MAP_KNOWLEDGE_PARTS
 from .ols_versions import profile_label, split_strength
 
 # Pop & Bang: every press of Harder/Zachter is one step of 15 % of the real tune's change,
@@ -178,7 +178,7 @@ def scale_result(data: bytes, result, factor: float, what: str):
 
 def test_allowed(profile: str) -> bool:
     base, _strength = split_strength(profile.partition("@")[0])
-    return not EMISSION_PARTS.intersection(base.split("+"))
+    return not NO_MAP_KNOWLEDGE_PARTS.intersection(base.split("+"))
 
 
 def _nearby(data: bytes, profile_name: str, package, contracts, refused, options: dict[str, Any]):

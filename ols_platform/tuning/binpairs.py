@@ -6,8 +6,8 @@ Each file whose name names a tune (``classify_profile``: stage 1, pop & bang,
 ...) is paired with the file in the folder that it differs least from: same
 size, the same identification strings (software stamp, part numbers), and at
 most 10% of the bytes changed (as for WinOLS versions). Files
-whose name names nothing are only candidates for originals. Tunes with
-emission or fault-code removal in their name are not learned.
+whose name names nothing are only candidates for originals. A named emission-off tune may also name DTC removal; standalone DTC-only
+examples are not learned.
 
 The ECU family and identity come from the bytes (``ecu_fingerprint``), since
 there is no WinOLS project data. Pairs sharing an original count as one
@@ -32,7 +32,7 @@ from .package import normalize_family_label
 
 FOLDER = "voorbeelden"
 SOURCE_KEY = "Voorbeelden"
-NOT_LEARNED = EMISSION_PARTS | {"dtc_off"}
+NOT_LEARNED = {"dtc_off"}
 MAX_FRACTION = 0.10
 _BLOCK = 4096
 # Identification strings (software stamps such as R4C9L8S8BQCUW1, part numbers): a tune
@@ -128,8 +128,9 @@ def find_pairs(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]
     planned: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     for tuned, profile in tunes:
-        if NOT_LEARNED.intersection(profile.split("+")):
-            skipped.append({"file": tuned.name, "reason": "emissie- of foutcode-uitschakeling wordt niet geleerd"})
+        parts = set(profile.split("+"))
+        if NOT_LEARNED.intersection(parts) and not EMISSION_PARTS.intersection(parts):
+            skipped.append({"file": tuned.name, "reason": "foutcode-uitschakeling wordt niet geleerd"})
             continue
         candidates = [b for b in bases if size_of[b] == size_of[tuned] and same_software(data(b), data(tuned))]
         limit = int(size_of[tuned] * MAX_FRACTION)

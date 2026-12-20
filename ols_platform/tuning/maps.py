@@ -30,14 +30,15 @@ MAX_AXIS_DISTANCE = 0x400   # an axis this close to its data moves with it (Bosc
 MIN_AXIS_BYTES = 6          # shorter axes are too common to locate anything
 MAX_HITS = 64               # occurrences of one axis that are checked
 MAPS_DIR = "maps"
-# Map knowledge is never learned from, summarised for or applied to tunes that
-# disable emission systems.
-EMISSION_PARTS = frozenset({"egr_off", "dpf_off", "adblue_off", "cat_off", "evap_off"})
+# These features can include switches or code, not just tunable tables.
+EMISSION_PARTS = frozenset({"egr_off", "dpf_off", "opf_off", "adblue_off", "cat_off", "evap_off"})
+CODE_FEATURE_PARTS = frozenset({"anti_lag", "no_lift_shift", "map_switching"})
+NO_MAP_KNOWLEDGE_PARTS = EMISSION_PARTS | CODE_FEATURE_PARTS
 
 
 def uses_map_knowledge(profile: str) -> bool:
     parts = {part.partition("#")[0] for part in profile.partition("@")[0].split("+")}
-    return not EMISSION_PARTS.intersection(parts)
+    return not NO_MAP_KNOWLEDGE_PARTS.intersection(parts)
 
 
 def _ranges_overlap(a0: int, a1: int, b0: int, b1: int) -> bool:

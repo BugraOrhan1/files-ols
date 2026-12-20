@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from tuning_fixtures import make_pair  # noqa: E402
+from tuning_fixtures import make_original, make_pair  # noqa: E402
 
 from ols_platform.tuning.exact import known_versions  # noqa: E402
 from ols_platform.tuning.generate import GenerationRejected, available_profiles, generate  # noqa: E402
@@ -23,6 +23,45 @@ class ExactTests(unittest.TestCase):
         self.assertEqual(result.output, self.pair.tuned)
         self.assertEqual(result.evidence_level, "KNOWN_PAIR")
         self.assertIn(self.pair.profile, available_profiles(self.pair.original, self.package)[2])
+
+    def test_off_versions_are_selectable_as_exact_examples(self):
+        from ols_platform.tuning.app import version_choices
+        from ols_platform.tuning.binpairs import build_pair
+
+        for profile in ("egr_off", "dpf_off", "opf_off", "cat_off", "adblue_off", "stage1+opf_off"):
+            with self.subTest(profile=profile):
+                original = self.pair.original
+                first, second = bytearray(original), bytearray(original)
+                first[0x4000] ^= 1
+                second[0x4000] ^= 2
+                pairs = [build_pair(original, bytes(first), profile, "first.bin"),
+                         build_pair(original, bytes(second), profile, "second.bin")]
+                package = build_package(pairs)
+                versions = known_versions(original, package)
+                self.assertEqual([v["profile"] for v in versions], [profile, profile])
+                self.assertEqual(len(version_choices(versions)), 2)
+                for version in versions:
+                    selected = f"{profile}@{version['pair_id']}"
+                    self.assertIn(selected, version_choices(versions).values())
+                    expected = next(p.tuned for p in pairs if p.pair_id == version["pair_id"])
+                    self.assertEqual(generate(original, selected, package, {}).output, expected)
+                self.assertIn(profile, available_profiles(original, package)[2])
+
+    def test_code_features_do_not_use_averaged_learned_regions(self):
+        from ols_platform.tuning.generate import _generate_exact
+
+        for profile in ("anti_lag", "no_lift_shift", "map_switching", "stage1+anti_lag"):
+            with self.subTest(profile=profile):
+                pair = make_pair(1, profile=profile)
+                package = build_package([pair])
+                with self.assertRaises(GenerationRejected) as exc:
+                    _generate_exact(make_original(2), profile, package)
+                self.assertEqual(exc.exception.code, "code_feature_requires_example")
+                different = bytearray(pair.original)
+                different[-1] ^= 1  # even when all edited bytes match, this is not the same original
+                with self.assertRaises(GenerationRejected) as exc:
+                    _generate_exact(bytes(different), profile, package)
+                self.assertEqual(exc.exception.code, "code_feature_requires_example")
 
     def test_one_changed_byte_is_not_the_same_original(self):
         data = bytearray(self.pair.original)

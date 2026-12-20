@@ -52,7 +52,7 @@ PLUS = "stage1#plus"
 # tunes with their own program code (map switching, no-lift-shift): code of one software does not run in another
 _NEVER = re.compile(r"(?i)[dgo]pf|\bfap\b|egr|agr\b|ad ?blue|\bscr\b|decat|de-cat|\bcat|\bkat|lambda|dtc|\bp[02]\d{3}|"
                     r"n-?max|v-?max|limiter|hard ?cut|popcorn|\brev\b|"
-                    r"patch|multi ?-?map|switch|\bnls\b|anti ?-?lag|no ?lift|max ?rpm|(?<!\d)[67]\d{3}(?!\d)|bad.?file")
+                    r"patch|multi ?-?map|switch|\bnls\b|anti ?-?lag|no ?lift|flat ?-?shift|max ?rpm|(?<!\d)[67]\d{3}(?!\d)|bad.?file")
 _NOT_ONLY_LAUNCH = re.compile(r"(?i)tq|torq|shift|clutch|schalt|drehmoment")
 
 

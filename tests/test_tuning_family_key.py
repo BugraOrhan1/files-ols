@@ -65,13 +65,21 @@ class VersionNameTests(unittest.TestCase):
             self.assertEqual(classify_profile(name), expected, name)
 
     def test_hidden_emission_spellings_are_not_learned(self):
-        self.check(("Stage1 + dpfoff", "Stage1 + Lamda_Off", "stage2 - egrdpf", "Stage1_+_V-Max_+_Agroff",
-                    "Stage1 NO Catalysator", "stage_1 p0420", "stage1 vmax noegr_nodpf", "stage2 racecat",
-                    "dpfoff", "noegr", "Lamda Remove"), "other")
+        self.check((
+                    "Stage1 NO Catalysator", "stage_1 p0420", "stage2 racecat",
+                    "Lamda"), "other")
 
     def test_recognised_spellings_keep_their_profile(self):
         self.check(("stage1 dpf_off",), "stage1+dpf_off")
-        self.check(("EGR off",), "egr_off")
+        self.check(("EGR off", "egroff", "agroff", "noegr"), "egr_off")
+        self.check(("dpfoff", "fapoff", "nodpf"), "dpf_off")
+        self.check(("opfoff", "gpf off"), "opf_off")
+        self.check(("Stage1 + dpfoff",), "stage1+dpf_off")
+        self.check(("Stage1 + Lamda_Off",), "stage1+cat_off")
+        self.check(("Lamda Remove",), "cat_off")
+        self.check(("stage2 - egrdpf",), "stage2+egr_off+dpf_off")
+        self.check(("stage1 vmax noegr_nodpf",), "stage1+egr_off+dpf_off+vmax")
+        self.check(("Stage1_+_V-Max_+_Agroff",), "stage1+egr_off+vmax")
 
     def test_ordinary_names_stay_ordinary(self):
         self.check(("Stage1 Drehmoment begrenzer raus", "stage 1 350 degrees", "Stage_1 see description",

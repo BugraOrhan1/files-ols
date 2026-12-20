@@ -82,7 +82,7 @@ class RevisionTagTests(unittest.TestCase):
             "TUN_NJA_TYPE_A_VMAX_unchanged": "other", "Vmax Offen": "vmax", "swiftec no speed limiter": "vmax",
             "stage1pg - vmax - not sure if ok for automatic": "stage1+vmax",
             # pops named but absent: left out when said alone, not learned when said next to pops
-            "Stage 2 ohne Pops": "stage2", "Stage 2 OPF OFF 98oct zonder pops": "stage2+dpf_off",
+            "Stage 2 ohne Pops": "stage2", "Stage 2 OPF OFF 98oct zonder pops": "stage2+opf_off",
             "pop_and_bang - no pops": "other", "Stage_1 Pop_and_Bang other tuner does not pop": "other",
             "pop_and_bangs_flames_on_rpm_limit": "other", "Pop & Bang hard": "pop_bang",
         }

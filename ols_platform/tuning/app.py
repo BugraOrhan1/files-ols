@@ -288,7 +288,7 @@ def result_lines(result, original: bytes | None, path: Path | None, stats: dict,
             lines.append(overview)
     lines.append(f"Tuning: {profile_label(result.profile)}  ·  ECU: {result.identity['family']}  ·  "
                  f"{len(result.changes)} gebieden worden aangepast.")
-    practice = family_line(stats, result.family_key)
+    practice = family_line(stats, result.family_key, result.profile)
     if practice:
         lines.append(practice)
     mode = read_mode(path)

@@ -50,6 +50,7 @@ class LooseFolder:
         sub.mkdir()
         (sub / "24-7 BMW 3 serie ( Car Tuning Stage 1 ).bin").write_bytes(self.stage1)
         (folder / "BMW (Stage 1 + DPF off).bin").write_bytes(tune(self.original, 0x4000, 0x00))
+        (folder / "BMW (DTC OFF).bin").write_bytes(tune(self.original, 0x4100, 0x00))
         (folder / "losse tune (Stage 2).bin").write_bytes(b"\x01" * (SIZE // 2))
         # pops made on the next software version, whose own original is not in the folder
         (folder / "BMW (Pop & Bang (-30Deg)) BYW1.bin").write_bytes(tune(other_software(self.original), 0x2000, 0xE2))
@@ -66,9 +67,10 @@ class FindPairsTests(unittest.TestCase):
                 ("24-7 BMW 3 serie ( Only Options (Car)   Pop & bang-crackle map ).bin", "BMW_330e_Bench_NR.bin",
                  "pop_bang"),
                 ("24-7 BMW 3 serie ( Car Tuning Stage 1 ).bin", "andere auto.bin", "stage1"),
+                ("BMW (Stage 1 + DPF off).bin", "BMW_330e_Bench_NR.bin", "stage1+dpf_off"),
             })
             reasons = {s["file"]: s["reason"] for s in skipped}
-            self.assertIn("niet geleerd", reasons["BMW (Stage 1 + DPF off).bin"])
+            self.assertIn("niet geleerd", reasons["BMW (DTC OFF).bin"])
             self.assertIn("geen origineel", reasons["losse tune (Stage 2).bin"])
             self.assertIn("dezelfde software", reasons["BMW (Pop & Bang (-30Deg)) BYW1.bin"])
 
@@ -104,6 +106,38 @@ class FindPairsTests(unittest.TestCase):
 
 
 class ScanTests(unittest.TestCase):
+    def test_off_examples_are_scanned_and_reproduced(self):
+        from ols_platform.tuning.generate import available_profiles, generate
+        from tuning_fixtures import make_original
+
+        for label, profile in (("EGR OFF", "egr_off"), ("DPF OFF", "dpf_off"),
+                               ("OPF OFF", "opf_off"), ("AdBlue OFF", "adblue_off"),
+                               ("KAT OFF", "cat_off"), ("EGR OFF + DTC OFF", "egr_off+dtc_off")):
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                store = PackageStore(Path(tmp) / "store")
+                folder = store.root / FOLDER
+                folder.mkdir(parents=True)
+                original = make_original(1)
+                modified = tune(original, 0x4000, 0x00)
+                (folder / "Origineel.bin").write_bytes(original)
+                (folder / (label + ".bin")).write_bytes(modified)
+                library = Library(store)
+                try:
+                    stats = library.scan(examples_source(store.root), None, workers=1)
+                    self.assertEqual(stats["sources"][SOURCE_KEY]["new_pairs"], 1)
+                    if profile == "opf_off":
+                        # A library made by the older version stored OPF as DPF.
+                        library.db.execute("UPDATE pairs SET profile='dpf_off'")
+                        library.db.commit()
+                    library.train(workers=1)
+                    if profile == "opf_off":
+                        self.assertEqual(library.db.execute("SELECT profile FROM pairs").fetchone()[0], "opf_off")
+                finally:
+                    library.close()
+                package = store.load_active()
+                self.assertIn(profile, available_profiles(original, package)[2])
+                self.assertEqual(generate(original, profile, package).output, modified)
+
     def test_scan_learns_loose_pairs_and_skips_them_when_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = PackageStore(Path(tmp) / "store")
@@ -114,22 +148,22 @@ class ScanTests(unittest.TestCase):
             try:
                 first = library.scan(examples_source(store.root), None, workers=1)
                 stats = first["sources"][SOURCE_KEY]
-                self.assertEqual((stats["found"], stats["new_pairs"]), (2, 2))
+                self.assertEqual((stats["found"], stats["new_pairs"]), (3, 3))
                 rows = library.db.execute(
                     "SELECT pair_id, source, profile, family_key, project_sha256, original_sha256 FROM pairs "
                     "ORDER BY profile").fetchall()
-                self.assertEqual([r[2] for r in rows], ["pop_bang", "stage1"])
+                self.assertEqual([r[2] for r in rows], ["pop_bang", "stage1", "stage1+dpf_off"])
                 self.assertTrue(all(r[1] == SOURCE_KEY and r[3].startswith("MG1CS201|") for r in rows), rows)
                 self.assertTrue(all(r[4] == r[5] for r in rows))  # tunes of one original: one project
                 pair = load_pair(store.root, rows[0][0])
                 self.assertEqual((pair.original, pair.tuned), (files.original, files.pops))
                 second = library.scan(examples_source(store.root), None, workers=1)
-                self.assertEqual(second["sources"][SOURCE_KEY]["skipped_unchanged"], 2)
+                self.assertEqual(second["sources"][SOURCE_KEY]["skipped_unchanged"], 3)
                 self.assertEqual(second["sources"][SOURCE_KEY]["new_pairs"], 0)
             finally:
                 library.close()
             db = sqlite3.connect(store.root / "library.sqlite3")
-            self.assertEqual(db.execute("SELECT COUNT(*) FROM pairs WHERE profile LIKE '%dpf%'").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM pairs WHERE profile LIKE '%dpf%'").fetchone()[0], 1)
             db.close()
 
 

@@ -50,7 +50,7 @@ _BLOCK_TEXT = re.compile(
     r"catalyst|malfunction|nox|urea|regenerat|obd|wegfahrsperre|immobili|speed limit|rev limit|checksum|pruefsumme|"
     r"vmax|v-max|maximaldrehzahl|maximal zul|berdrehzahl|ueberdrehzahl|overspeed)")
 _BLOCK_VERSION = re.compile(r"(?i)(egr|agr|dpf|fap|gpf|opf|adblue|scr|decat|de-cat|kat|cat ?off|lambda ?off|o2|nox|"
-                            r"dtc|immo|nmax|vmax|off)")
+                            r"dtc|immo|nmax|vmax|off|anti ?-?lag|flat ?-?shift|no ?-?lift|map ?-?switch)")
 _LIMITS = {"UBYTE": (0, 0xFF), "SBYTE": (-0x80, 0x7F), "UWORD": (0, 0xFFFF), "SWORD": (-0x8000, 0x7FFF),
            "ULONG": (0, 0xFFFFFFFF), "SLONG": (-0x80000000, 0x7FFFFFFF)}
 

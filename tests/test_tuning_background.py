@@ -170,6 +170,46 @@ def build_varied_archive(folder: Path, projects: int) -> None:
                              metadata(Variant(sw=sw)))
 
 
+class OffProfileArchiveTests(unittest.TestCase):
+    def test_winols_off_versions_are_learned_and_reproduced(self):
+        from ols_platform.tuning.exact import known_versions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "db"
+            folder.mkdir()
+            original = make_original(7)
+            versions = (("OPF OFF", "opf_off"), ("KAT OFF", "cat_off"), ("DPF OFF", "dpf_off"),
+                        ("EGR OFF", "egr_off"), ("AdBlue OFF", "adblue_off"),
+                        ("EGR OFF + DTC OFF", "egr_off+dtc_off"),
+                        ("Stage 1 + EGR OFF + DPF OFF + AdBlue OFF", "stage1+egr_off+dpf_off+adblue_off"),
+                        ("Stage 2 + OPF OFF + KAT OFF + Pops", "stage2+opf_off+cat_off+pop_bang"),
+                        ("Eco tuning", "eco"), ("Anti-lag", "anti_lag"),
+                        ("Flat shift", "no_lift_shift"), ("Map switching", "map_switching"),
+                        ("Stage 1 + Anti-lag", "stage1+anti_lag"))
+            outputs = []
+            for i in range(len(versions)):
+                tuned = bytearray(original)
+                tuned[0x7400 + i] ^= i + 1
+                outputs.append(bytes(tuned))
+            write_native_project(folder / "off.ols", [original, *outputs],
+                                 [(name, "NOCS") for name, _profile in versions], metadata())
+            store = PackageStore(root / "store")
+            library = Library(store)
+            try:
+                library.scan({"db": folder}, NativeOlsReader(), workers=1)
+                trained = library.train(workers=1)
+                self.assertEqual(set(trained["profiles"]), {profile for _name, profile in versions})
+            finally:
+                library.close()
+            package = store.load_active()
+            found = {v["profile"]: v for v in known_versions(original, package)}
+            self.assertEqual(set(found), {profile for _name, profile in versions})
+            for (_name, profile), expected in zip(versions, outputs):
+                result = generate(original, f"{profile}@{found[profile]['pair_id']}", package)
+                self.assertEqual(result.output, expected, profile)
+
+
 class PracticeTests(unittest.TestCase):
     def test_practice_hides_each_example_and_scores_the_transfer(self):
         from ols_platform.tuning.practice import read_stats, run_practice
@@ -246,8 +286,8 @@ class PracticeTests(unittest.TestCase):
                        + [(0.95, 0.1, 0.97)])
             for i, (sim, score, direction) in enumerate(results):
                 db.execute("INSERT INTO practice(pair_id,package_id,version,family_key,profile,status,similarity,"
-                           "score,same_variant,tested_at,direction_agreement) "
-                           "VALUES(?,?,?,'ECU|1',?, 'ok', ?, ?, 0, 'x', ?)",
+                           "score,same_variant,tested_at,direction_agreement,placement_precision,placement_recall) "
+                           "VALUES(?,?,?,'ECU|1',?, 'ok', ?, ?, 0, 'x', ?, 1.0, 1.0)",
                            (f"p{i}", "pkg", PRACTICE_VERSION, "stage1", sim, score, direction))
             db.commit()
             stats = write_stats(Path(tmp), db, "pkg")

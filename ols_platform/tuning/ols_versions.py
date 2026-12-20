@@ -115,10 +115,11 @@ def _parse_old_revision_tag(head: bytes) -> RevisionTag | None:
 # Tuning components recognised in WinOLS version names. Order = display order.
 COMPONENTS: list[tuple[str, str, re.Pattern]] = [
     (key, label, re.compile(pattern, re.IGNORECASE)) for key, label, pattern in (
-        ("egr_off", "EGR OFF", r"\b(egr|agr)\b|egr[ _-]?off"),
-        ("dpf_off", "DPF OFF", r"\b(dpf|fap|opf|gpf)\b|partikel"),
+        ("egr_off", "EGR OFF", r"\b(egr|agr)\b|\b(egr|agr)[ _-]?off|\bno ?(egr|agr)\b"),
+        ("dpf_off", "DPF OFF", r"\b(dpf|fap)\b|\b(dpf|fap)[ _-]?off|\bno ?(dpf|fap)\b|partikel"),
+        ("opf_off", "OPF/GPF OFF", r"\b(opf|gpf)\b|\b(opf|gpf)[ _-]?off|\bno ?(opf|gpf)\b"),
         ("adblue_off", "AdBlue OFF", r"adblue|\bscr\b|\bnox\b"),
-        ("cat_off", "Lambda/KAT OFF", r"lambda|\bo2\b|\bcat\b|\bkat\b|decat|catalyst|katalysator|kat ?off|cat ?off"),
+        ("cat_off", "Lambda/KAT OFF", r"lambda|\blamda[ -]?(off|remove|delete)\b|\bo2\b|\bcat\b|\bkat\b|decat|catalyst|katalysator|kat ?off|cat ?off"),
         ("dtc_off", "DTC OFF", r"\bdtc"),
         ("pop_bang", "Pop & Bang", r"pop|bang|burble|crackle|\bp ?& ?b\b|\bpnb\b"),
         # Not 'limiter' alone: rev, torque, smoke and boost limiters were learned as Vmax (389 library tunes,
@@ -134,6 +135,10 @@ COMPONENTS: list[tuple[str, str, re.Pattern]] = [
         ("evap_off", "EVAP OFF", r"evap"),
         ("tva_off", "TVA OFF", r"\btva\b"),
         ("e85", "E85/Flex", r"\be85\b|flex ?fuel"),
+        ("eco", "Eco tuning", r"\beco[ -]?(tune|tuning|remap|map|mode)\b|\b(tune|tuning|remap)[ -]?eco\b"),
+        ("anti_lag", "Anti-lag", r"\banti[ -]?lag\b"),
+        ("no_lift_shift", "No-lift shift", r"\bno[ -]?lift[ -]?shift\b|\bflat[ -]?shift\b"),
+        ("map_switching", "Map switching", r"\bmap[ -]?switch(ing)?\b|\bswitchable[ -]?maps?\b"),
         # a gearbox control unit's tune as tuners name it when they say no stage ('TCU Tuning', 'DSG-Remap',
         # 'gearbox_mod'): about 130 library versions on DQ250/DQ500/DQ200 were not learned (4 Dec 2026)
         ("gearbox", "Versnellingsbak-tune", r"\btcu ?-?(tun|remap|mod)|\bdsg ?-?(tun|remap|mod)|"
@@ -149,9 +154,10 @@ _BAD = re.compile(r"\bbad ?files?\b|\blimp\b|limp ?mode|notlauf|(gives|has|with|
                   r"\b(test|testing|testfile|testdatei|not tested)\d*\b|"
                   r"niet volledig|niet af|nicht fertig|unvollst|unfinished|not (finished|complete)|incomplete|geht nicht|defekt|\bfehlerhaft|\bkaputt")
 # Emission systems or fault codes in spellings the components do not cover
-# ('dpfoff', 'Lamda', 'P0420'). Such a version is no plain stage, and it is
+# ('Lamda' without a clear action, 'P0420'). Such a version is no plain stage, and it is
 # not added to the emission profiles either: it is simply not learned.
-_HIDDEN_OF = (("egr_off", r"\b(no ?)?(egr|agr)(?!ee)"), ("dpf_off", r"dpf|\b(no ?)?(fap|opf|gpf|rpf)(?=off|\d)|particul"),
+_HIDDEN_OF = (("egr_off", r"\b(no ?)?(egr|agr)(?!ee)"), ("dpf_off", r"dpf|\b(no ?)?(fap|rpf)(?=off|\d)|particul"),
+              ("opf_off", r"\b(no ?)?(opf|gpf)(?=off|\d)"),
               ("cat_off", r"lamda|\bcats\b|\bkats\b|vorkat|racecat|catal[sy]"),
               ("dtc_off", r"dtcoff|\bp[0-3][0-9a-f]{3}(?![0-9a-f])"),
               # a changed rev limiter ('stage 1 + RPM Limiter', 'Soft Limiter Off', 'Stage 1 inc Popcorn Limiter')
@@ -194,6 +200,8 @@ def classify_profile(name: str) -> str:
     if _BAD.search(normalized):
         return "other"
     core = re.sub(r"\b\d{2,4} ?(ps|hp|pk|cv|kw|nm|bhp)\b", " ", normalized)
+    # Common joined EGR+DPF spellings describe two separate components.
+    core = re.sub(r"\b(egr|agr)(dpf|fap)\b", r"\1 \2", core)
     parts = []
     stage = _STAGE.search(core)
     if stage:
