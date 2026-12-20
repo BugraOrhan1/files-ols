@@ -23,7 +23,7 @@ from .export import ExportBlocked, export_result
 from .background import read_status, request_stop, start_background
 from .diagnostics import app_logger, close_logger, create_bundle, flush_logger
 from .offthread import OffThread, stall_text
-from .practice import family_line, read_stats, summary_line
+from .practice import family_line, read_stats, stats_for_package, summary_line
 from .generate import GenerationRejected, GenerationResult, available_profiles, generate
 from .ols_versions import profile_label
 from .strength import POP_MAX, POP_MIN, pop_factor, strength_label
@@ -288,7 +288,7 @@ def result_lines(result, original: bytes | None, path: Path | None, stats: dict,
             lines.append(overview)
     lines.append(f"Tuning: {profile_label(result.profile)}  ·  ECU: {result.identity['family']}  ·  "
                  f"{len(result.changes)} gebieden worden aangepast.")
-    practice = family_line(stats, result.family_key, result.profile)
+    practice = family_line(stats_for_package(stats, result.package_id), result.family_key, result.profile)
     if practice:
         lines.append(practice)
     mode = read_mode(path)
@@ -708,7 +708,8 @@ class TunerApp:
         return {"hint": self.original.name if self.original else "",
                 "min_similarity": pct("min_similarity", 70), "min_coverage": pct("min_coverage", 100),
                 # minimum similarity per ECU family learned from practice
-                "family_floor": self._stats.get("floors", {})}
+                "family_floor": stats_for_package(self._stats, self.package["package_id"] if self.package else None)
+                                .get("floors", {})}
 
     def poll_background(self) -> None:
         """Show background library progress and load new versions automatically.
@@ -941,6 +942,8 @@ class TunerApp:
                           ", ".join(p for p, _label, _r in checked["ok"]) or "niets", len(checked["no"]))
             from .choices import shown_label
 
+            for label, why in checked["no"][:50]:
+                self.log.info("Tuning niet beschikbaar: %s – %s", label.strip(), (why or "geen reden")[:2000])
             self.profile_map = {shown_label(label, r): p for p, label, r in checked["ok"]}
             self._made = {(str(path), p): r for p, _label, r in checked["ok"]}
             from .choices import tuned_note
@@ -951,7 +954,7 @@ class TunerApp:
                 self.log.warning("Al getuned: %s", self._tuned_note)
             self.profile_box.configure(values=list(self.profile_map))
             if not self.profile_map:
-                from .choices import edited_note
+                from .choices import edited_note, refusal_summary
 
                 self.profile_var.set("")
                 note = edited_note(checked["no"])
@@ -959,8 +962,7 @@ class TunerApp:
                     self.log.warning("Al getuned: %s", note)
                     self.message.show("warn", "Dit bestand is al getuned", note)
                 else:
-                    self.message.show("warn", "Geen tunings beschikbaar",
-                                      "Voor dit bestand heeft de bibliotheek geen tuning die zeker gemaakt kan worden.")
+                    self.message.show("warn", "Geen tunings beschikbaar", refusal_summary(checked["no"]))
                 return
             labels = {p: label for label, p in self.profile_map.items()}
             self.profile_var.set(labels.get(previous) or next(iter(self.profile_map)))
@@ -1206,7 +1208,8 @@ class TunerApp:
 
         service = TuneService(self.store, lambda: self.package, options,
                               lambda: Path(self.settings.data["output_dir"]), self.log,
-                              stats=lambda: self._stats, damos=lambda: self._damos,
+                              stats=lambda: stats_for_package(self._stats, self.package["package_id"]
+                                                               if self.package else None), damos=lambda: self._damos,
                               ready_made=bool(self.settings.data.get("kant_en_klaar", True)), pool=self.pool)
         web = WebServer(service, port=int(self.settings.data.get("server_port", 8765)))
         try:
@@ -1787,7 +1790,7 @@ class LibraryWindow:
         self.overview.delete(*self.overview.get_children())
         self._variant_rows = {}
         package = self.app.package
-        stats = data["stats"]
+        stats = stats_for_package(data["stats"], package["package_id"] if package else None)
         self.scan_var.set(data["scan"] + "\n" + summary_line(stats))
         if package is None:
             self.summary_var.set("Nog geen bibliotheekversie. Start 'Bibliotheek bijwerken'; tussentijds verschijnen "

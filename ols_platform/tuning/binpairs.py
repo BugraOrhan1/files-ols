@@ -134,13 +134,18 @@ def find_pairs(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]
             continue
         candidates = [b for b in bases if size_of[b] == size_of[tuned] and same_software(data(b), data(tuned))]
         limit = int(size_of[tuned] * MAX_FRACTION)
-        best, best_diff = None, limit + 1
+        best, best_diff, ambiguous = None, limit + 1, False
         for base in candidates:
             diff = _differing(data(base), data(tuned), min(limit, best_diff))
             if 0 < diff < best_diff:
-                best, best_diff = base, diff
+                best, best_diff, ambiguous = base, diff, False
+            elif best is not None and diff == best_diff and data(base) != data(best):
+                ambiguous = True
         if best is None:
             skipped.append({"file": tuned.name, "reason": "geen origineel met dezelfde software in de map"})
+            continue
+        if ambiguous:
+            skipped.append({"file": tuned.name, "reason": "meerdere verschillende originelen passen even goed"})
             continue
         planned.append({"original": str(best), "tuned": str(tuned), "profile": profile})
     return planned, skipped

@@ -14,6 +14,11 @@ class ProfileTests(unittest.TestCase):
             "Eco tuning": "eco",
             "Eco remap": "eco",
             "anti lag": "anti_lag",
+            "Nmax": "nmax",
+            "N-max 7000 RPM": "nmax",
+            "Stage 1 + Nmax 7500": "stage1+nmax",
+            "Stage 2 + Max RPM": "stage2+nmax",
+            "Nmax + Hardcut": "hardcut+nmax",
             "No lift shift": "no_lift_shift",
             "flat shift": "no_lift_shift",
             "map switching": "map_switching",
@@ -32,7 +37,7 @@ class ProfileTests(unittest.TestCase):
                 self.assertIn(profile, [p for p, _ in candidates([profile], [], [])])
 
     def test_new_code_and_switch_features_are_not_guessed_from_maps(self):
-        for profile in ("anti_lag", "no_lift_shift", "map_switching", "stage1+anti_lag"):
+        for profile in ("anti_lag", "no_lift_shift", "map_switching", "stage1+anti_lag", "nmax", "stage1+nmax"):
             with self.subTest(profile=profile):
                 self.assertFalse(uses_map_knowledge(profile))
                 self.assertFalse(allows_test(profile))
@@ -41,6 +46,8 @@ class ProfileTests(unittest.TestCase):
     def test_unrelated_eco_word_does_not_create_a_tune(self):
         self.assertEqual(classify_profile("Stage 1 economy customer"), "stage1")
         self.assertEqual(classify_profile("EcoSport Stage 1"), "stage1")
+        self.assertEqual(classify_profile("Stage 1 Nmax stock"), "other")
+        self.assertEqual(classify_profile("Stage 1 zonder Nmax"), "other")
 
 
 if __name__ == "__main__":

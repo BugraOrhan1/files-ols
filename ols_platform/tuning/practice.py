@@ -556,6 +556,14 @@ def read_stats(root: Path) -> dict[str, Any]:
     return stats
 
 
+def stats_for_package(stats: dict[str, Any], package_id: str | None) -> dict[str, Any]:
+    """Never use a previous package's practice as evidence or as a transfer floor."""
+
+    if package_id and stats.get("package_id") == package_id:
+        return stats
+    return {"families": {}, "profiles": {}, "floors": {}, "total_tests": 0, "total_good": 0, "total_placed": 0}
+
+
 def summary_line(stats: dict[str, Any]) -> str:
     total = stats.get("total_tests", 0)
     if not total:

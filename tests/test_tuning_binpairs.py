@@ -88,6 +88,29 @@ class FindPairsTests(unittest.TestCase):
         moved[0x6000:0x6010] = b"\0R4C9L8S8BQBYW1\0"
         self.assertIn("Software-identificatie", check_pair(original, bytes(moved)))
 
+    def test_ambiguous_originals_are_not_guessed_but_identical_copies_are_ok(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            original = image(1)
+            other = bytearray(original)
+            other[0x3000] ^= 1
+            tuned = bytearray(original)
+            tuned[0x3001] ^= 1
+            (folder / "ori a.bin").write_bytes(original)
+            (folder / "ori b.bin").write_bytes(bytes(other))
+            (folder / "KAT OFF.bin").write_bytes(bytes(tuned))
+            # Give the second original the same distance from the tune.
+            modified = bytearray(original)
+            modified[0x3001] ^= 2
+            (folder / "ori b.bin").write_bytes(bytes(modified))
+            planned, skipped = find_pairs(folder)
+            self.assertEqual(planned, [])
+            self.assertIn("meerdere verschillende originelen", skipped[0]["reason"])
+            (folder / "ori b.bin").write_bytes(original)
+            planned, skipped = find_pairs(folder)
+            self.assertEqual(len(planned), 1)
+            self.assertEqual(skipped, [])
+
     def test_original_without_extension_is_paired(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -112,7 +135,8 @@ class ScanTests(unittest.TestCase):
 
         for label, profile in (("EGR OFF", "egr_off"), ("DPF OFF", "dpf_off"),
                                ("OPF OFF", "opf_off"), ("AdBlue OFF", "adblue_off"),
-                               ("KAT OFF", "cat_off"), ("EGR OFF + DTC OFF", "egr_off+dtc_off")):
+                               ("KAT OFF", "cat_off"), ("EGR OFF + DTC OFF", "egr_off+dtc_off"),
+                               ("Nmax 7000 RPM", "nmax"), ("Stage 1 + Nmax", "stage1+nmax")):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
                 store = PackageStore(Path(tmp) / "store")
                 folder = store.root / FOLDER

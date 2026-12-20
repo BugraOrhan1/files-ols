@@ -69,6 +69,11 @@ class VersionNameTests(unittest.TestCase):
                     "Stage1 NO Catalysator", "stage_1 p0420", "stage2 racecat",
                     "Lamda"), "other")
 
+    def test_emission_system_explicitly_kept_on_is_not_labeled_off(self):
+        self.check(("Stage 1 + EGR ON", "Stage 1 DPF stock", "Stage 2 zonder OPF OFF",
+                    "Stage 1 without EGR OFF", "KAT original", "AdBlue enabled"), "other")
+        self.check(("no egr",), "egr_off")  # no EGR means removal, not 'without EGR OFF'
+
     def test_recognised_spellings_keep_their_profile(self):
         self.check(("stage1 dpf_off",), "stage1+dpf_off")
         self.check(("EGR off", "egroff", "agroff", "noegr"), "egr_off")

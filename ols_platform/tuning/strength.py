@@ -21,7 +21,7 @@ Stage 2 is never made by raising Stage 1 further: in 22,800 maps that both
 Stage 1 and Stage 2 of the same project change, Stage 2 goes further than
 Stage 1 in only 29 %; in 34 % it changes less (e.g. ignition with more boost).
 
-Emission-related tunes and code/switch features never get a TEST.
+Emission-related tunes, code/switch features and Nmax never get a TEST.
 """
 
 from __future__ import annotations

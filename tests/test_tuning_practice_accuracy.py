@@ -4,10 +4,18 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ols_platform.tuning.practice import PRACTICE_VERSION, SCHEMA, _ensure_columns, _floor, family_line, write_stats
+from ols_platform.tuning.practice import PRACTICE_VERSION, SCHEMA, _ensure_columns, _floor, family_line, stats_for_package, write_stats
 
 
 class PracticeAccuracyTests(unittest.TestCase):
+    def test_stale_practice_is_not_used_for_a_different_package(self):
+        stats = {"package_id": "old", "floors": {"ECU|1": 0.99}, "total_tests": 10}
+        self.assertIs(stats_for_package(stats, "old"), stats)
+        for active in ("new", None):
+            safe = stats_for_package(stats, active)
+            self.assertEqual(safe["floors"], {})
+            self.assertEqual(safe["total_tests"], 0)
+
     def test_tied_similarities_cannot_discard_a_failure(self):
         self.assertIsNone(_floor([(0.7, 0.0)] + [(0.8, 1.0)] * 5 + [(0.8, 0.0)]))
         self.assertEqual(_floor([(0.7, 0.0), (0.8, 0.0)] + [(0.9, 1.0)] * 5), 0.9)

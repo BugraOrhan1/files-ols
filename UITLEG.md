@@ -64,7 +64,7 @@ ze helpen alleen om te zien of een bestand al bewerkt is.
 #### Herkende soorten en combinaties
 
 Voorbeelden zijn onder meer Stage 1–4, Pop & Bang, Vmax, launch control,
-hardcut, E85/Flex, start/stop, EGR-, DPF-, OPF-, AdBlue- en KAT OFF. Ook
+hardcut, Nmax, E85/Flex, start/stop, EGR-, DPF-, OPF-, AdBlue- en KAT OFF. Ook
 namen als Eco tuning, Anti-lag, No-lift/Flat shift en Map switching worden
 herkend. De lijst is niet uitputtend: een naam bewijst nooit wat daadwerkelijk
 in de versie is aangepast.
@@ -73,7 +73,7 @@ Herkende onderdelen in één naam worden als één combinatie bewaard, bijvoorbe
 `Stage 1 + EGR OFF + DPF OFF + AdBlue OFF` of `Stage 2 + OPF OFF + KAT OFF`.
 Een echt combinatievoorbeeld heeft voorrang. Sommige bestaande, onafhankelijke
 functies kunnen ook uit losse voorbeelden worden samengevoegd als hun wijzigingen
-verenigbaar zijn; dit geldt niet automatisch voor alle onderdelen. Voor OFF en
+verenigbaar zijn; dit geldt niet automatisch voor alle onderdelen. Voor OFF, Nmax en
 functies die programmacode of schakelaars kunnen bevatten wordt geen nieuwe
 TEST-tune bedacht of uit losse functies samengesteld. Een geschikt voorbeeld
 blijft noodzakelijk en de uitkomst moet gecontroleerd worden.

@@ -611,11 +611,11 @@ def _generate_exact(data: bytes, profile_name: str, package, contracts: dict | N
         )
     input_sha = hashlib.sha256(data).hexdigest()
     pair = _known_pair(known, data, input_sha, profile_name)  # raises already_tuned first
-    from .maps import CODE_FEATURE_PARTS
+    from .maps import NO_MAP_KNOWLEDGE_PARTS
 
-    if (pair is not None and CODE_FEATURE_PARTS.intersection(profile_name.split("+"))
+    if (pair is not None and NO_MAP_KNOWLEDGE_PARTS.intersection(profile_name.split("+"))
             and pair.get("original_sha256") != input_sha):
-        pair = None  # matching only the edited bytes does not prove a code patch belongs to this image
+        pair = None  # matching only the edited bytes does not prove the change belongs to this image
     _check_zones(blob, data, profile_name, variant["variant_key"], package)
     if pair is not None:
         output = bytearray(data)
@@ -647,10 +647,10 @@ def _generate_exact(data: bytes, profile_name: str, package, contracts: dict | N
                       "known_pair": pair["pair_id"], "original_sha256_equal": pair.get("original_sha256") == input_sha},
             evidence_level="KNOWN_PAIR", integrity=_integrity(family, contracts), notes=notes,
         )
-    if CODE_FEATURE_PARTS.intersection(profile_name.split("+")):
-        # Do not statistically average code or switch changes across examples.
+    if NO_MAP_KNOWLEDGE_PARTS.intersection(profile_name.split("+")):
+        # Do not statistically average OFF changes, code, switches or limits across examples.
         # The normal donor transfer may still place a complete real example.
-        raise GenerationRejected("code_feature_requires_example", "Deze tuning kan programmacode of schakelaars "
+        raise GenerationRejected("code_feature_requires_example", "Deze tuning kan programmacode, schakelaars of begrenzers "
                                  "bevatten; een volledig passend voorbeeld is nodig.")
     if profile is None or not profile["regions"]:
         raise GenerationRejected("empty_profile", "Het profiel bevat geen geleerde wijzigingen.")

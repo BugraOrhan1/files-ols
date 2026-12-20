@@ -50,7 +50,8 @@ class ExactTests(unittest.TestCase):
     def test_code_features_do_not_use_averaged_learned_regions(self):
         from ols_platform.tuning.generate import _generate_exact
 
-        for profile in ("anti_lag", "no_lift_shift", "map_switching", "stage1+anti_lag"):
+        for profile in ("anti_lag", "no_lift_shift", "map_switching", "stage1+anti_lag", "nmax", "stage1+nmax",
+                        "egr_off", "dpf_off", "opf_off", "cat_off", "adblue_off", "stage1+opf_off"):
             with self.subTest(profile=profile):
                 pair = make_pair(1, profile=profile)
                 package = build_package([pair])

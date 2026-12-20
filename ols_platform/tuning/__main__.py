@@ -194,7 +194,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print(json.dumps(summary, indent=2, ensure_ascii=False))
             return 0
-        name = args.name or f"{args.original.stem}_stage1_{result.output_sha256[:8]}.bin"
+        profile_name = args.profile.partition("@")[0]
+        safe_profile = "".join(ch if ch.isalnum() or ch in "_-" else "-" for ch in profile_name).strip("-") or "tuning"
+        name = args.name or f"{args.original.stem}_{safe_profile}_{result.output_sha256[:8]}.bin"
         try:
             out, report = export_result(result, args.original, args.output_dir, name, package)
         except ExportBlocked as exc:
@@ -218,12 +220,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "derive":
         from .derive import derive_all
-        from .library import Library
 
         made = derive_all(store.root, progress=lambda m: print(m, flush=True))
         if args.no_train or not made:
             return 0
-        result = Library(store).train(progress=lambda m: print(m, flush=True))
+        library = Library(store)
+        try:
+            result = library.train(progress=lambda m: print(m, flush=True))
+        finally:
+            library.close()
         print(f"Nieuwe versie actief: {result['package_id']}, {result['pairs_used']} voorbeelden."
               if result["installed"] else "Geen nieuwe versie.", flush=True)
         return 0

@@ -19,15 +19,13 @@ BURBLE_LABEL = "Burble (pops tot -15°)"
 
 
 def offered(profile: str) -> bool:
-    """Pop & bang is never offered together with Vmax: the user's rule (3 Dec 2026)
-    is pops on their own, Vmax only with a stage; a pops+Vmax file on top of a
-    stage tune would put Vmax in twice.
-
-    Vmax on its own is not offered either (the user, 13 Dec 2026: Vmax only together with a stage). A quarter
-    of the examples called 'Vmax' are whole tunes, and practising reproduced 22 % of the separate Vmax files."""
+    """Vmax on its own stays hidden: names of standalone Vmax examples can
+    describe complete tunes. Combinations are tried and only shown when they
+    can actually be made; never discard a named combination just because it
+    includes both pops and Vmax."""
 
     parts = set(profile.partition("@")[0].split("+"))
-    return parts != {"vmax"} and not {"pop_bang", "vmax"} <= parts
+    return parts != {"vmax"}
 
 
 def pops_on_diesel(profile: str, family_key: str) -> bool:
@@ -190,6 +188,19 @@ def short_reason(message: str) -> str:
         if stop in text:
             text = text.split(stop, 1)[0]
     return (head + text)[:200]
+
+
+def refusal_summary(reasons: list[tuple[str, str]], limit: int = 3) -> str:
+    """A concise explanation when none of the choices could be made."""
+
+    visible = [(label.strip(), short_reason(why)) for label, why in reasons if why]
+    if not visible:
+        return "Voor dit bestand heeft de bibliotheek geen tuning die zeker gemaakt kan worden."
+    lines = ["Geen tuning gemaakt. Voorbeelden van de redenen:"]
+    lines.extend(f"• {label}: {why}" for label, why in visible[:limit])
+    if len(visible) > limit:
+        lines.append("Meer redenen staan in het diagnoselog.")
+    return "\n".join(lines)
 
 
 # the file itself is a tuned file (normal or bench read alike): the whole tune of a library project is in

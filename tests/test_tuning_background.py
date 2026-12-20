@@ -184,9 +184,12 @@ class OffProfileArchiveTests(unittest.TestCase):
                         ("EGR OFF + DTC OFF", "egr_off+dtc_off"),
                         ("Stage 1 + EGR OFF + DPF OFF + AdBlue OFF", "stage1+egr_off+dpf_off+adblue_off"),
                         ("Stage 2 + OPF OFF + KAT OFF + Pops", "stage2+opf_off+cat_off+pop_bang"),
+                        ("Stage 1 + KAT OFF + Pops + Vmax + Start Stop",
+                         "stage1+cat_off+pop_bang+vmax+start_stop_off"),
                         ("Eco tuning", "eco"), ("Anti-lag", "anti_lag"),
                         ("Flat shift", "no_lift_shift"), ("Map switching", "map_switching"),
-                        ("Stage 1 + Anti-lag", "stage1+anti_lag"))
+                        ("Stage 1 + Anti-lag", "stage1+anti_lag"),
+                        ("Nmax 7000 RPM", "nmax"), ("Stage 1 + Nmax", "stage1+nmax"))
             outputs = []
             for i in range(len(versions)):
                 tuned = bytearray(original)
@@ -205,6 +208,15 @@ class OffProfileArchiveTests(unittest.TestCase):
             package = store.load_active()
             found = {v["profile"]: v for v in known_versions(original, package)}
             self.assertEqual(set(found), {profile for _name, profile in versions})
+            from ols_platform.tuning.choices import candidates, check_all
+
+            profiles = available_profiles(original, package)[2]
+            choices = candidates(profiles, list(found.values()), [], "MED17.1.21|4194304")
+            combination = "stage1+cat_off+pop_bang+vmax+start_stop_off"
+            selected = [(p, label) for p, label in choices if p == combination]
+            self.assertEqual(len(selected), 1)
+            self.assertEqual([p for p, _label, _result in check_all(
+                lambda p: generate(original, p, package), selected)["ok"]], [combination])
             for (_name, profile), expected in zip(versions, outputs):
                 result = generate(original, f"{profile}@{found[profile]['pair_id']}", package)
                 self.assertEqual(result.output, expected, profile)

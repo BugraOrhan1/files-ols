@@ -127,6 +127,7 @@ COMPONENTS: list[tuple[str, str, re.Pattern]] = [
         ("vmax", "Vmax", r"v ?-?max|speed ?limit|\bspeed ?(off|uit|aus)\b|top ?speed"),
         ("launch_control", "Launch control", r"launch|\blc\b"),
         ("hardcut", "Hardcut", r"hard ?cut"),
+        ("nmax", "Nmax (toerenbegrenzer)", r"\bn[ -]?max\b|\bmax[ -]?rpm\b|\brpm[ -]?max\b"),
         ("immo_off", "IMMO OFF", r"immo"),
         ("swirl_off", "Swirl/flaps OFF", r"swirl|\bflaps?\b|drall"),
         ("start_stop_off", "Start/Stop OFF", r"start ?(/|&|\+|en|and|und)? ?stop|\bs ?[/&] ?s\b"),
@@ -170,6 +171,15 @@ _HIDDEN_OF = tuple((key, re.compile(pattern)) for key, pattern in _HIDDEN_OF)
 _NO_VMAX = re.compile(r"\b(no|without|w/o|ohne|zonder|sans|kein|keine|geen|not)\b ?-?v ?-?max|"
                       r"v ?-?max ?[=:-]? ?(serie|series|original|orig|ori|stock|unchanged|unveraendert|unverändert|"
                       r"ongewijzigd|origineel|standard|std|not changed|nicht (ge|ver)(ä|ae)ndert)\b")
+# A mentioned Nmax that was explicitly left stock is not an Nmax tune.
+_NMAX_UNCHANGED = re.compile(
+    r"\b(no|without|w/o|ohne|zonder|sans|kein|keine|geen|not)\b ?-?(n ?-?max|max ?-?rpm|rpm ?-?max)\b|"
+    r"\b(n ?-?max|max ?-?rpm|rpm ?-?max) ?[=:-]? ?(serie|series|original|orig|ori|stock|unchanged|ongewijzigd|origineel|standard|std)\b")
+# Explicitly retained emission equipment must never be mislabeled as OFF.
+_EMISSION_COMPONENT = r"(?:egr|agr|dpf|fap|opf|gpf|adblue|scr|cat|kat|catalyst|katalysator|lambda|lamda)"
+_EMISSION_UNCHANGED = re.compile(
+    rf"\b(?:no|without|ohne|zonder|geen|not)\s+{_EMISSION_COMPONENT}\s*[- ]?off\b|"
+    rf"\b{_EMISSION_COMPONENT}\s*[-=:]?\s*(?:on|aan|aktiv|active|enabled|stock|original|origineel|unchanged|ongewijzigd)\b")
 # Pops named but absent: 'stage 2 ohne pops', 'zonder pops', and pops versions that do not pop ('pop and bang - no
 # pops', 'does not pop', 'still no pops according to customer'): 40 library tunes, 3 Dec 2026. Said alone, the pops
 # are left out; said next to pops, the version is not learned.
@@ -197,7 +207,7 @@ def classify_profile(name: str) -> str:
     normalized = re.sub(r"\s+", " ", name.replace("_", " ").strip().lower())
     if normalized in _ORIGINAL:
         return "original"
-    if _BAD.search(normalized):
+    if _BAD.search(normalized) or _NMAX_UNCHANGED.search(normalized) or _EMISSION_UNCHANGED.search(normalized):
         return "other"
     core = re.sub(r"\b\d{2,4} ?(ps|hp|pk|cv|kw|nm|bhp)\b", " ", normalized)
     # Common joined EGR+DPF spellings describe two separate components.

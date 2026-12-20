@@ -59,16 +59,26 @@ class ChoicesTests(unittest.TestCase):
                          "bestand zit heeft 51 waarden veranderd die Pop & Bang ook zet")
         self.assertEqual(short_reason("Niet getraind. Meer."), "Niet getraind")
 
-    def test_order_and_no_pops_with_vmax(self):
+    def test_order_and_pops_with_vmax_are_not_hidden(self):
         found = C.candidates(["pop_bang+vmax", "stage2", "stage1+vmax", "stage1", "stage1+pop_bang+vmax"], [],
                              ["pop_bang", "vmax"])
-        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "stage1+vmax", "stage2+vmax", "pop_bang", "burble",
+        self.assertEqual([p for p, _label in found], ["stage1", "stage2", "pop_bang+vmax", "stage1+vmax", "stage1+pop_bang+vmax", "stage2+vmax", "pop_bang", "burble",
                                                      "stage1+pop_bang", "stage2+pop_bang"])  # combinations last
         self.assertTrue(C.offered("stage2+vmax"))
-        self.assertFalse(C.offered("pop_bang+vmax@12"))
+        self.assertTrue(C.offered("pop_bang+vmax@12"))
         self.assertFalse(C.offered("vmax"))  # the user, 13 Dec 2026: no Vmax on its own
         self.assertFalse(C.offered("vmax@250"))
         self.assertTrue(C.offered("stage1+vmax"))
+
+    def test_refusal_summary_shows_reason_without_claiming_a_match(self):
+        reasons = [("Stage 1", "Geen passend origineel gevonden. Nog meer details."),
+                   ("KAT OFF", "Wijziging niet geplaatst. Andere details.")]
+        text = C.refusal_summary(reasons)
+        self.assertIn("Stage 1: Geen passend origineel gevonden", text)
+        self.assertIn("KAT OFF: Wijziging niet geplaatst", text)
+        self.assertNotIn("Meer redenen", text)
+        self.assertIn("Meer redenen", C.refusal_summary(reasons, limit=1))
+        self.assertIn("geen tuning", C.refusal_summary([]))
 
     def test_only_made_tunings_and_test_label(self):
         def make(profile):
