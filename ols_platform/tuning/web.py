@@ -430,6 +430,13 @@ class TuneService:
             self.log.info("Web: checksumcontrole %s: %s", name, kind)
         return {"kind": kind, "title": titles.get(kind, name), "text": text}
 
+    def analyze_dtc(self, data: bytes) -> dict[str, Any]:
+        """Read-only diagnostic search; works even when no tuning is known."""
+        from .dtc_analysis import analyze, format_report
+
+        report = analyze(data, self.damos())
+        return {"title": "DTC-analyse (alleen lezen)", "text": format_report(report), "analysis": report}
+
     def explain(self, token: str) -> dict[str, Any]:
         """'Uitleg: welke referentie past?'"""
 
@@ -584,6 +591,8 @@ class _Handler(BaseHTTPRequestHandler):
 
                 name = unquote(self.headers.get("X-File-Name") or "origineel.bin")
                 self._json(self.service.recognise(name, body, (self.headers.get("X-Unit-Kind") or "").lower()))
+            elif url.path == "/api/dtc-analyze":
+                self._json(self.service.analyze_dtc(body))
             elif url.path == "/api/verify":
                 from urllib.parse import unquote
 
@@ -701,6 +710,11 @@ select{background:#0f1a30;color:var(--text);border:1px solid #33507f;border-radi
 <button id="explain" disabled>Uitleg: welke referentie past?</button>
 <button id="proposal" disabled title="Lijst om in WinOLS te controleren; geen flashbestand">Kaartvoorstel…</button></div></div>
 <div id="msg"></div>
+<div class="card"><h2>DTC-analyse · apart van tuning</h2>
+<div class="muted">Alleen lezen. Kies een BIN; de A2L-map wordt ingesteld op de server-pc in Bibliotheek → Instellingen.</div>
+<div class="row"><label><button id="dtcbtn" type="button">Kies BIN voor DTC-analyse…</button><input type="file" id="dtcfile" hidden accept=".bin,.ori,.BIN,.ORI"></label></div>
+<pre id="dtc_result" style="white-space:pre-wrap;overflow-wrap:anywhere" hidden></pre>
+<table id="dtc_table" hidden><thead><tr><th>Bestandspositie</th><th>Naam / code</th><th>Bron en status</th></tr></thead><tbody></tbody></table></div>
 </main><script>
 let token=null, level=0, busy=false, openRun=0, damos=false;
 const $=id=>document.getElementById(id);
@@ -713,7 +727,7 @@ async function ask(url,opts){for(let n=0;;n++){const r=await fetch(url,opts);if(
 async function call(url,opts){const r=await ask(url,opts);const j=await r.json();if(!r.ok){const e=new Error(j.error||r.statusText);e.data=j;throw e;}return j;}
 function setBusy(b){busy=b;$("profile").disabled=b||!token||!$("profile").options.length;$("softer").disabled=b;$("harder").disabled=b;
  for(const n of ["soft","normal","hard","retard"])$(n).disabled=b;
- $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("checksum").disabled=b;
+ $("explain").disabled=b||!token;$("proposal").disabled=b||!token;$("verifybtn").disabled=b;$("dtcbtn").disabled=b;$("checksum").disabled=b;
  if(b){$("make").disabled=true;$("newversion").disabled=true;}}
 let ready=false, question=null;
 async function download(url,okTitle,okText){const r=await ask(url);
@@ -802,6 +816,16 @@ $("verifyfile").onchange=async()=>{const f=$("verifyfile").files[0];if(!f)return
  try{const j=await call("/api/verify",{method:"POST",headers:{"X-File-Name":encodeURIComponent(f.name)},body:await f.arrayBuffer()});
   show(j.kind,j.title,j.text);}catch(e){show("error","Checksum niet gecontroleerd",e.message);}
  $("verifyfile").value="";setBusy(false);$("make").disabled=!ready;$("newversion").disabled=!token;};
+$("dtcbtn").onclick=()=>$("dtcfile").click();
+$("dtcfile").onchange=async()=>{const f=$("dtcfile").files[0];if(!f)return;setBusy(true);
+ const result=$("dtc_result"),table=$("dtc_table"),body=table.querySelector("tbody");body.replaceChildren();table.hidden=true;
+ result.hidden=false;result.textContent="DTC-analyse loopt…";
+ try{const j=await call("/api/dtc-analyze",{method:"POST",body:await f.arrayBuffer()});result.textContent=j.title+"\n"+j.text;
+  const rows=[...j.analysis.maps.map(m=>[m.offset,m.name,"A2L-kandidaat: "+m.description]),
+              ...j.analysis.strings.map(m=>[m.offset,m.code,"Tekst, onbevestigd"])];
+  for(const row of rows){const tr=document.createElement("tr");for(const value of ["0x"+row[0].toString(16).toUpperCase(),row[1],row[2]]){
+   const td=document.createElement("td");td.textContent=value;tr.appendChild(td);}body.appendChild(tr);}table.hidden=rows.length===0;}
+ catch(e){result.textContent="DTC-analyse mislukt: "+e.message;}finally{$("dtcfile").value="";setBusy(false);$("make").disabled=!ready;$("newversion").disabled=!token;}};
 $("explain").onclick=async()=>{setBusy(true);show("info","Bezig met vergelijken…","");
  try{const j=await call("/api/explain",{method:"POST",body:JSON.stringify({token})});show("info",j.title,j.text);}
  catch(e){show("error","Geen uitleg",e.message);}setBusy(false);$("make").disabled=!ready;$("newversion").disabled=!token;};

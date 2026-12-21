@@ -48,6 +48,18 @@ class ServerTests(unittest.TestCase):
         with urllib.request.urlopen(request, timeout=30) as response:
             return json.loads(response.read())
 
+    def test_dtc_analysis_accepts_a_file_without_any_tuning_example(self):
+        data = b"\0" * 300 + b"P0123\0" + b"\0" * 300
+        answer = self.post("/api/dtc-analyze", data)
+        self.assertEqual(answer["analysis"]["strings"][0]["code"], "P0123")
+        self.assertIn("onbevestigd", answer["text"])
+        with urllib.request.urlopen(self.base + "/", timeout=10) as response:
+            page = response.read().decode()
+            self.assertIn("DTC-analyse · apart van tuning", page)
+            self.assertIn('id="dtc_result"', page)
+            self.assertIn('id="dtc_table"', page)
+            self.assertIn("Bibliotheek → Instellingen", page)
+
     def test_never_listens_on_the_network(self):
         self.assertEqual(len(self.addresses), 1)
         self.assertTrue(self.base.startswith("http://127.0.0.1:"))

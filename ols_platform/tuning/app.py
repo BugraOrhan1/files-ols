@@ -430,6 +430,7 @@ class TunerApp:
         self._stats: dict = {}
         self._stats_at = float("-inf")
         self._damos: list = []  # map names from A2L damos, indexed in the background
+        self._damos_index_lock = threading.Lock()
         if synchronous:
             self._stats = read_stats(self.store.root)
 
@@ -529,6 +530,7 @@ class TunerApp:
         # Server: de app ook vanaf een andere pc gebruiken, in de browser (via Tailscale)
         server_row = ttk.Frame(outer)
         server_row.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Button(server_row, text="DTC-analyse…", command=self.analyze_dtc_file).pack(side="right")
         self.server_button = ttk.Button(server_row, text="Server", command=self.toggle_server)
         self.server_button.pack(side="left")
         self.server_var = tk.StringVar(value="Server: uit")
@@ -595,23 +597,37 @@ class TunerApp:
             except Exception as exc:
                 self._results.put((None, self._package_loaded, None, exc))
                 return
-            try:  # new or changed damos (a big archive can take hours) never keep the library waiting
-                from .damos import build_index
-
-                self._damos = build_index(self.damos_folders(), store.root)
-            except Exception:
-                pass
+            self._index_damos()  # a large archive never keeps the library waiting
 
         threading.Thread(target=work, daemon=True).start()
 
     def damos_folders(self) -> list[Path]:
-        """Folders with damos (A2L): the setting, else the library's own 'damos' folder and bnu_damos on the library's drive (else D:)."""
-
+        """Existing A2L sources plus the extra folder chosen in settings."""
         chosen = self.settings.data.get("damos_dirs")
-        if chosen:
-            return [Path(x) for x in chosen]
-        own = Path(self.store.root.anchor) / "bnu_damos"  # next to the library, on the same drive
-        return [self.store.root / "damos", own if own.is_dir() else Path("D:/bnu_damos")]
+        own = Path(self.store.root.anchor) / "bnu_damos"
+        folders = ([Path(x) for x in chosen] if chosen else
+                   [self.store.root / "damos", own if own.is_dir() else Path("D:/bnu_damos")])
+        extra = str(self.settings.data.get("damos_extra_dir") or "").strip()
+        if extra and Path(extra) not in folders:
+            folders.append(Path(extra))
+        return folders
+
+    def _index_damos(self) -> None:
+        """Serialize indexing and take a fresh folder snapshot after acquiring the lock."""
+        from .damos import build_index
+
+        try:
+            with self._damos_index_lock:
+                self._damos = build_index(self.damos_folders(), self.store.root)
+            self.log.info("A2L-index bijgewerkt: %d bruikbare definities", len(self._damos))
+        except Exception:
+            self.log.exception("A2L-index kon niet worden bijgewerkt")
+
+    def reindex_damos(self) -> None:
+        if self.synchronous:
+            self._index_damos()
+        else:
+            threading.Thread(target=self._index_damos, daemon=True).start()
 
     def _preparing(self, _result, _error) -> None:
         self.package_var.set("Bibliotheek wordt voorbereid (eenmalig per versie)…")
@@ -1151,6 +1167,39 @@ class TunerApp:
         self.message.show("warn" if kind == "error" or mode in ("bench", "boot") else "ok",
                           f"Opgeslagen: {final.name}", "\n".join(steps))
         return final
+
+    def analyze_dtc_file(self, path: Path | None = None) -> None:
+        """Analyze any selected file, including one without a recognized tuning."""
+        if path is None:
+            from tkinter import filedialog
+
+            chosen = filedialog.askopenfilename(title="Kies een bestand voor DTC-analyse", parent=self.root,
+                                                filetypes=[("BIN-bestanden", "*.bin *.ori *.BIN *.ORI"),
+                                                           ("Alle bestanden", "*.*")])
+            if not chosen:
+                return
+            path = Path(chosen)
+
+        def work():
+            from .dtc_analysis import analyze, format_report
+
+            return format_report(analyze(path.read_bytes(), self._damos))
+
+        def done(text, error):
+            if error is not None:
+                self.message.show("error", "DTC-analyse mislukt", str(error))
+            else:
+                from tkinter import scrolledtext
+
+                win = self.tk.Toplevel(self.root)
+                win.title("DTC-analyse (alleen lezen)")
+                win.geometry("800x600")
+                view = scrolledtext.ScrolledText(win, wrap="word")
+                view.pack(fill="both", expand=True, padx=10, pady=10)
+                view.insert("1.0", text)
+                view.configure(state="disabled")
+
+        self._run("DTC-analyse loopt…", work, done)
 
     def verify_checksum_file(self, path: Path | None = None) -> None:
         """Check the checksums of any BIN (e.g. after WinOLS corrected it) before it is written."""
@@ -2063,6 +2112,13 @@ class LibraryWindow:
             ttk.Entry(adv, textvariable=var, width=60).grid(row=row, column=1, sticky="we", padx=6, pady=2)
             ttk.Button(adv, text="Kies…", command=lambda v=var: self._browse_into(v)).grid(row=row, column=2)
         adv.columnconfigure(1, weight=1)
+        self.damos_dir_var = tk.StringVar(value=self.app.settings.data.get("damos_extra_dir", ""))
+        ttk.Label(adv, text="Extra map met A2L/DAMOS:").grid(row=2, column=0, sticky="w")
+        ttk.Entry(adv, textvariable=self.damos_dir_var, width=60).grid(row=2, column=1, sticky="we", padx=6, pady=2)
+        ttk.Button(adv, text="Kies…", command=lambda: self._browse_into(self.damos_dir_var)).grid(row=2, column=2)
+        ttk.Label(adv, text="A2L-bestanden (ook in ZIP) worden na Opslaan op de achtergrond ingelezen; "
+                  "gesloten .dam- en .kp-bestanden worden niet ondersteund. Ook de server gebruikt deze map.",
+                  style="Muted.TLabel", wraplength=750).grid(row=3, column=0, columnspan=3, sticky="w")
 
         ttk.Button(tab, text="Opslaan", command=self.save_settings).pack(anchor="w", pady=12)
         ttk.Label(tab, text=f"Lokale gegevens (bibliotheek, pakketten): {self.app.store.root}",
@@ -2074,11 +2130,15 @@ class LibraryWindow:
                   style="Muted.TLabel", wraplength=820).pack(anchor="w")
 
     def save_settings(self) -> None:
+        extra = self.damos_dir_var.get().strip()
+        changed = extra != self.app.settings.data.get("damos_extra_dir", "")
         self.app.settings.data.update({"output_dir": self.output_var.get(), "exports": self.exports_var.get(),
                                        "py_ols": self.py_ols_var.get(), "min_similarity": self.sim_var.get(),
-                                       "min_coverage": self.cov_var.get()})
+                                       "min_coverage": self.cov_var.get(), "damos_extra_dir": extra})
         self.app.settings.save()
-        self.write("Instellingen opgeslagen.")
+        if changed:
+            self.app.reindex_damos()
+        self.write("Instellingen opgeslagen." + (" A2L-map wordt op de achtergrond ingelezen." if changed else ""))
 
     def refresh(self) -> None:
         """Gather overview data off the GUI thread, then fill the tabs."""

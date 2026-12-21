@@ -565,3 +565,22 @@ bytes uit klantbestanden.
   terugkoppeling van de auto.
 - De checksum wordt alleen voor ME7 volledig zelf gecorrigeerd; voor de rest rekent
   het programma op de flashtool.
+
+### DTC-analyse (alleen lezen)
+
+Met **DTC-analyse…** kies je ook zonder tuningvoorbeeld een BIN. De app zoekt
+naar tekst die op een OBD-foutcode lijkt en naar diagnosegerelateerde namen in
+een lokaal geïndexeerde A2L waarvan de softwarestempel bij het bestand past.
+Een tekstcode of A2L-naam is slechts een aanknopingspunt: geen bewijs voor een
+DTC-tabel, een actieve storing, een correcte betekenis of een veilige wijziging.
+Er wordt geen binaire DTC-tabel afgeleid, niets aan de BIN gewijzigd en geen
+DTC uitgeschakeld. Geen resultaat betekent niet dat er geen tabel bestaat.
+Controleer de A2L-overeenkomst en locaties onafhankelijk in WinOLS. De analyse
+haalt geen bestanden of gegevens van internet op.
+
+Een extra A2L-map kies je op de server-pc via **Bibliotheek → Instellingen →
+Extra map met A2L/DAMOS → Kies… → Opslaan**. De map wordt naast de bestaande
+A2L-bronnen op de achtergrond geïndexeerd; de app en webserver delen die index.
+A2L-bestanden in ZIP worden ook gelezen, gesloten `.dam`- en `.kp`-bestanden
+niet. In de browser staat DTC-analyse in een eigen onderdeel met een eigen
+resultatentabel, los van de tuningkeuzes; de map kies je op de server-pc.
