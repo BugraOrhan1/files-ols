@@ -1,7 +1,17 @@
 OLS Tuner - Windows x64 (portable)
 
+Eerst de ZIP volledig uitpakken
+1. Selecteer OLSTuner-win64.zip in Verkenner en klik op "Alles uitpakken".
+2. Open de uitgepakte map OLSTuner. Hier staan OLSTuner.exe en de map _internal
+   naast elkaar. Laat ze bij elkaar, ook als u het programma verplaatst.
+3. Start OLSTuner.exe vanuit die uitgepakte map. Python is al meegeleverd.
+
+Verschijnt "Failed to load Python DLL" of ontbreekt python312.dll?
+Sluit de melding en pak de hele ZIP opnieuw uit in een lege map. Controleer of
+_internal\python312.dll aanwezig is. Start de toepassing buiten de ZIP.
+
 Gebruik
-1. Start OLSTuner.exe en klik "1. Open origineel" (onversleutelde AutoTuner-uitlezing).
+1. Klik op "1. Open origineel" (onversleutelde AutoTuner-uitlezing).
 2. Kies bij "2. Kies tuning" Stage 1 en klik "3. Maak getunde BIN"; kies waar u opslaat.
 3. Lees de reden als het bestand wordt geweigerd; anders staat naast de BIN een .rapport.json.
 
