@@ -193,6 +193,16 @@ VMAX_SET_BELOW = 200
 _ORIGINAL = {"original", "orginal", "ori", "org", "stock", "serie", "standard", "origineel"}
 
 
+def suspect_original(name: str) -> bool:
+    """An ignored or unrecognised version can still clearly describe a modification."""
+    label = re.sub(r"\s+", " ", name.replace("_", " ").strip().lower())
+    return bool(_STAGE.search(label) or _BAD.search(label)
+                or re.search(r"\b(?:mod|modded|modified|tuned?|tuning|remap|limiter|bewerkt|getuned|aangepast|patched)\b",
+                             label)
+                or any(pattern.search(label) for _, pattern in _HIDDEN_OF)
+                or any(pattern.search(label) for _, _, pattern in COMPONENTS))
+
+
 def classify_profile(name: str) -> str:
     """Canonical tuning profile of a WinOLS version name.
 

@@ -618,10 +618,24 @@ class TunerApp:
 
         try:
             with self._damos_index_lock:
+                previous = self._damos
                 self._damos = build_index(self.damos_folders(), self.store.root)
+                if self._damos != previous and getattr(self, "original", None) is not None:
+                    if self.synchronous:
+                        self._definitions_changed(None, None)
+                    else:
+                        self._results.put((None, self._definitions_changed, None, None))
             self.log.info("A2L-index bijgewerkt: %d bruikbare definities", len(self._damos))
         except Exception:
             self.log.exception("A2L-index kon niet worden bijgewerkt")
+
+    def _definitions_changed(self, _result, _error) -> None:
+        if self._closed:
+            return
+        self._made.clear()
+        self._versions.clear()
+        self._tune_seen.clear()
+        self.update_profiles()
 
     def reindex_damos(self) -> None:
         if self.synchronous:
@@ -660,6 +674,9 @@ class TunerApp:
             return
         self.package = package
         if self.package is None:
+            self.active_id = None
+            self._made.clear()
+            self.result = None
             self.package_var.set("Nog geen bibliotheek opgebouwd")
             self.message.show(
                 "warn", "Welkom – eerst de bibliotheek opbouwen",
@@ -762,7 +779,7 @@ class TunerApp:
                 self.bg_var.set(f"Bibliotheek wordt op de achtergrond bijgewerkt{where}{phase}. U kunt gewoon doorwerken.")
             else:
                 self.bg_var.set("")
-            if active and active != self.active_id:
+            if active != self.active_id:
                 self.reload_package()
                 if self.package is not None and status["running"]:
                     self.bg_var.set(self.bg_var.get() + "  Nieuwe bibliotheekversie geladen.")
@@ -1145,7 +1162,7 @@ class TunerApp:
             self.settings.data["output_dir"] = str(output_dir)
             self.settings.save()
         try:
-            final, report = export_result(result, self.original, output_dir, name, self.package)
+            final, report = export_result(result, self.original, output_dir, name, self.package, store=self.store)
         except ExportBlocked as exc:
             self.log.warning("Export geblokkeerd [%s]: %s", exc.code, exc.message)
             self.message.show("error", "Niet opgeslagen", exc.message)
@@ -1318,7 +1335,12 @@ class TunerApp:
         self.log.info("Checksumcontract vastgelegd voor %s", self.current_family)
         self.checksum_button.pack_forget()
         self._made.clear()  # made before the rule was known
-        self.check_original()
+        if self.result is not None:
+            from .generate import refresh_integrity
+
+            self._show_result(refresh_integrity(self.result, self.store.contracts()))
+        else:
+            self.check_original()
 
     def save_diagnostics(self) -> Path | None:
         from datetime import datetime
@@ -2268,9 +2290,7 @@ def main(argv: list[str] | None = None) -> int:
         result = run()
         print(json.dumps(result, indent=2))
         return 0 if result["passed"] else 1
-    if argv and argv[0] in ("train", "generate", "packages", "rollback", "install-package",
-                            "export-package", "contract", "update-library", "practice", "explain", "review",
-                            "relations", "fingerprint-index", "evaluate-matching", "--store"):
+    if argv and argv[0] != "--gui-smoke":  # argparse owns the command list, including --help
         from .__main__ import main as cli_main
 
         return cli_main(argv)

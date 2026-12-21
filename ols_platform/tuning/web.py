@@ -29,6 +29,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
 from .on_top import ON_TOP_TRIED, TUNE_SEEN
+from .result_cache import index_stamp
 from .choices import SAME_AS, label_of, match_info, match_text, part_failed, same_as, tuned_note, short_reason, try_choice
 from .ols_versions import profile_label
 
@@ -142,6 +143,11 @@ class TuneService:
         if session is None:
             raise LookupError("Deze sessie is verlopen. Open het bestand opnieuw.")
         session["at"] = now
+        stamp = index_stamp(self.store.root)
+        if session["index_stamp"] != stamp:
+            session.update(index_stamp=stamp, checked={}, versions={})
+            for key in ("result", "last", "failed", "reasons", "tune_seen", "tuned"):
+                session.pop(key, None)
         return session
 
     def recognise(self, name: str, data: bytes, kind: str = "") -> dict[str, Any]:
@@ -164,6 +170,8 @@ class TuneService:
         path = self.uploads / f"{sha[:16]}_{safe}"
         if not path.exists():
             path.write_bytes(data)
+        if path.read_bytes() != data:
+            raise LookupError("Het opgeslagen origineel wijkt af van de upload. Controleer de opslag.")
         opts = self.options(safe)
         notice = None
         with self.lock:
@@ -193,7 +201,7 @@ class TuneService:
                               "dat bewijst niet dat de bibliotheek geen OPF-voorbeelden bevat", safe)
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
-                                "candidates": dict(found), "checked": {}}
+                                "candidates": dict(found), "checked": {}, "index_stamp": index_stamp(self.store.root)}
         self._ahead(self.sessions[token], tuned=False, data=data)
         try:  # what the library knows of this file's hardware and software numbers, with a strict status
             from .identdb import recognise as look_up
@@ -223,7 +231,7 @@ class TuneService:
         for profile in session["candidates"]:
             if profile in skip or profile in session["checked"] or profile in session.get("failed", ()):
                 continue
-            name = result_cache.key(data, profile, package["package_id"], contracts, plain)
+            name = result_cache.key(data, profile, package["package_id"], contracts, plain, root=self.store.root)
             if result_cache.load(self.store.root, name, data) is None:
                 self.pool.ahead(data, profile, package["package_id"], contracts,
                                 dict(plain, avoid=None, strength=None, test=True))
@@ -297,7 +305,7 @@ class TuneService:
         more = {} if retard is None else {"retard": retard}  # 'ignition no later than' (pops with a damos)
         if avoid is None and factor == 1 and retard is None:  # the plain choice of a file: the same answer when opened again
             name = result_cache.key(data, profile, package["package_id"], contracts,
-                                    dict(options, on_top=True, tuned=tuned))
+                                    dict(options, on_top=True, tuned=tuned), root=self.store.root)
             hit = result_cache.load(self.store.root, name, data)
             if isinstance(hit, GenerationRejected):
                 raise hit
@@ -353,20 +361,23 @@ class TuneService:
 
     def tune(self, token: str, profile: str, level: int, retard: float | None = None) -> dict[str, Any]:
         from .app import versions_avoid
-        from .generate import GenerationRejected
+        from .generate import GenerationRejected, refresh_integrity
         from .ols_versions import split_strength
         from .strength import pop_factor, strength_label
 
         session = self._session(token)
         try:
             made = session.get("checked", {}).get(profile) if level == 0 and retard is None else None
-            if made is not None and made.integrity["ready_for_use"]:  # else the checksum rule may be known now  # already made while checking which tunings work
+            package = self.package()
+            if made is not None and package is not None and made.package_id == package["package_id"]:
                 pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
-                result, factor, data = made, 1.0, session["path"].read_bytes()
+                result = refresh_integrity(made, self.store.contracts())
+                factor, data = 1.0, session["path"].read_bytes()
             else:
                 result, pops, factor, data = self._prepare(session, profile, level, retard=retard)
         except GenerationRejected as exc:
             session.pop("result", None)
+            session.pop("last", None)
             pops = split_strength(profile.partition("@")[0])[0] == "pop_bang"
             title = ("Deze sterkte lukt niet voor dit bestand" if level else
                      "Deze ontstekingsgrens lukt niet voor dit bestand" if retard is not None else
@@ -406,25 +417,30 @@ class TuneService:
         return self._answer(session, result, pops, factor, data, number)
 
     def confirm_checksum(self, token: str) -> dict[str, Any]:
-        """'Checksum vastleggen…': the flash tool corrects this ECU's checksum; then the tune again."""
+        """Only change the approval metadata, keeping the chosen version and its bytes."""
+        from .generate import refresh_integrity
+        from .ols_versions import split_strength
+        from .strength import pop_factor
 
         session = self._session(token)
         result = session.get("result")
         if result is None:
             raise LookupError("Kies eerst een tuning.")
         family = result.family_key
+        data = session["path"].read_bytes()
+        package = self.package()
+        if (hashlib.sha256(data).hexdigest() != result.input_sha256 or package is None
+                or package["package_id"] != result.package_id):
+            raise LookupError("Origineel of bibliotheek is gewijzigd. Open het bestand opnieuw.")
         ecu = family.rsplit("|", 1)[0]
         self.store.set_contract(family, "FLASH_TOOL_CORRECTS_ON_WRITE",
                                 f"Bevestigd door gebruiker via de webpagina voor ECU {ecu}")
         if self.log:
             self.log.info("Web: checksumcontract vastgelegd voor %s", family)
-        session["checked"] = {}  # made before the rule was known: make them again with it
-        version = session.get("version", 1)
-        answer = self.tune(token, session.get("profile", result.profile), int(session.get("level", 0)))
-        if version > 1 and answer.get("ok"):
-            answer["text"] = (f"Let op: dit is weer versie 1. Kies opnieuw 'Nieuwe versie' voor versie {version}.\n"
-                              + answer["text"])
-        return answer
+        result = refresh_integrity(result, self.store.contracts())
+        pops = split_strength(session["profile"].partition("@")[0])[0] == "pop_bang"
+        factor = pop_factor(session["level"]) if pops else 1.0
+        return self._answer(session, result, pops, factor, data, session["version"])
 
     def verify(self, name: str, data: bytes) -> dict[str, Any]:
         """'Checksum controleren…' for any BIN (e.g. after WinOLS corrected it)."""
@@ -492,10 +508,14 @@ class TuneService:
         path = last.with_name(last.name + ".rapport.json")
         if not path.exists():
             raise LookupError("Het rapport van deze BIN is niet gevonden in de uitvoermap.")
-        return path.name, path.read_bytes()
+        from .export import validate_export, verified_download
+
+        _, report = verified_download(session["result"], session["path"], last)
+        validate_export(session["result"], self.package(), self.store)
+        return path.name, report
 
     def make_bin(self, token: str) -> tuple[str, bytes]:
-        from .export import export_result
+        from .export import export_result, validate_export, verified_download
 
         session = self._session(token)
         result = session.get("result")
@@ -506,16 +526,20 @@ class TuneService:
                               "'Checksum vastleggen…'.")
         from .app import bin_name
 
+        package = self.package()
+        validate_export(result, package, self.store)
         name = bin_name(Path(session["name"]).stem, result, session.get("version", 1))
         target = self.output_dir()
         target.mkdir(parents=True, exist_ok=True)
         final = target / name
         if not final.exists():
-            final, _report = export_result(result, session["path"], target, name, self.package())
+            final, _report = export_result(result, session["path"], target, name, package, store=self.store)
+        data, _ = verified_download(result, session["path"], final)
+        validate_export(result, self.package(), self.store)
         session["last"] = final
         if self.log:
             self.log.info("Web: gemaakt %s", final.name)
-        return final.name, final.read_bytes()
+        return final.name, data
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -578,6 +602,7 @@ class _Handler(BaseHTTPRequestHandler):
             name = "".join(ch if 32 <= ord(ch) < 127 and ch not in '"\\' else "_" for ch in name)
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Disposition", f"attachment; filename=\"{name}\"")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()

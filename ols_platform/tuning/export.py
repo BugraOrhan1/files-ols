@@ -12,7 +12,7 @@ from typing import Any
 
 from .consensus import change_overview
 from . import SOFTWARE_VERSION
-from .generate import GenerationResult
+from .generate import GenerationResult, refresh_integrity
 from .ols_versions import profile_label
 
 
@@ -127,10 +127,42 @@ def _report(result: GenerationResult, original_path: Path, output_path: Path,
     }
 
 
+def validate_export(result: GenerationResult, package, store) -> None:
+    """The preview is not a permanent approval. Re-read the current rules at publication."""
+    path = getattr(package, "path", None)
+    if (package is None or package["package_id"] != result.package_id or
+            (path is not None and Path(path).parent == store.packages_dir and store.active_id() != result.package_id)):
+        raise ExportBlocked("package_changed", "De bibliotheek is gewijzigd. Open het bestand opnieuw.")
+    if not result.integrity.get("ready_for_use") or not refresh_integrity(result, store.contracts()).integrity["ready_for_use"]:
+        raise ExportBlocked("integrity_unknown", "De checksumregel ontbreekt of is ingetrokken. Controleer de instellingen.")
+
+
+def verified_download(result: GenerationResult, original: Path, final: Path) -> tuple[bytes, bytes]:
+    """Check the very buffers we return, including for previously exported files."""
+    try:
+        source = original.read_bytes()
+        data = final.read_bytes()
+        raw = final.with_name(final.name + ".rapport.json").read_bytes()
+        report = json.loads(raw)
+        valid = (len(source) == len(data) == len(result.output)
+                 and hashlib.sha256(source).hexdigest() == result.input_sha256 == report["input"]["sha256"]
+                 and hashlib.sha256(data).hexdigest() == result.output_sha256 == report["output"]["sha256"]
+                 and data == result.output and report["output"]["file"] == final.name
+                 and report["package"]["package_id"] == result.package_id
+                 and report["verification"]["passed"] is True)
+    except (OSError, ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise ExportBlocked("invalid_download", "Download geblokkeerd. BIN, origineel of rapport ontbreekt of wijkt af.")
+    return data, raw
+
+
 def export_result(result: GenerationResult, original_path: Path, output_dir: Path,
-                  output_name: str, package: dict[str, Any]) -> tuple[Path, Path]:
+                  output_name: str, package: dict[str, Any], *, store=None) -> tuple[Path, Path]:
     """Write ``output_name`` atomically; never overwrite; leave no partial file."""
 
+    if store is not None:
+        validate_export(result, package, store)
     if not result.integrity.get("ready_for_use"):
         raise ExportBlocked(
             "integrity_unknown",
@@ -169,6 +201,8 @@ def export_result(result: GenerationResult, original_path: Path, output_dir: Pat
         report_tmp = output_dir / (".tune-" + os.urandom(6).hex() + ".json.part")
         report_tmp.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         try:
+            if store is not None:
+                validate_export(result, package, store)
             _publish(tmp, final)
             try:
                 _publish(report_tmp, report_path)

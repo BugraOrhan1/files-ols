@@ -43,8 +43,7 @@ INPUT_TUNED = ("already_tuned", "partially_tuned", "possibly_tuned", "other_modi
 DIESEL = re.compile(r"(?i)(edc|md1|mdg1|\bsid|^sid|dcm|crd|ppd|dcu|dde|dcr|cr2|cr3|mjd|jtd|tdi|hdi|crdi|diesel|"
                     r"denso.*(d4|ad|cd)|ems3155|ems3150)")
 OLD_TEST_REASON = "alleen een TEST mogelijk"
-CONTRACT_EVIDENCE = ("AutoTuner corrigeert de checksum van elk bestand bij laden/schrijven (gebruiker, 30 nov 2026); "
-                     "vastgelegd door Kant-en-klaar")
+PENDING_CONTRACT = "Wacht op bevestiging van de checksumregel."
 
 
 def safe(text: str, limit: int = 60) -> str:
@@ -97,6 +96,8 @@ def _last_rows(overview: Path) -> dict[tuple[str, str, str], dict[str, str]]:
 
 def retry(row: dict[str, str], stamp: str) -> bool:
     # a Burble that cannot be made is left alone (the user, 3 Dec 2026): a newer program does not try it again
+    if row.get("reden") == PENDING_CONTRACT:
+        return True
     if row.get("code") == stamp or row.get("tuning") == "burble":
         return False
     # a TEST is measured again by a newer program: a real example may have come (derived ones, 4 Dec 2026)
@@ -322,7 +323,7 @@ class ReadyMade:
                                         refresh=key in replace)
                         self._row(writer, handle, **row)
                         done.add(key)
-                        if key in replace:
+                        if key in replace and row.get("reden") != PENDING_CONTRACT:
                             self._retire(replace.pop(key), row)
         self._say("klaar met alle softwareversies")
 
@@ -371,6 +372,9 @@ class ReadyMade:
                 if result.evidence_level not in PROVEN:  # measured, not put in the ready-made folder
                     self.counts["TEST"] += 1
                     return dict(row, uitkomst="TEST", bewijs=result.evidence_level, reden=proof[:200])
+                if not result.integrity["ready_for_use"]:
+                    self.counts["kan niet"] += 1
+                    return dict(row, uitkomst="kan niet", bewijs=result.evidence_level, reden=PENDING_CONTRACT)
                 twin = SAME_AS.get(profile)
                 if twin and (folder / f"{safe(profile_label(twin), 40)}_{result.output_sha256[:8]}.bin").exists():
                     self.counts["kan niet"] += 1
@@ -382,7 +386,12 @@ class ReadyMade:
                     original_path.write_bytes(data)
                 name = f"{safe(profile_label(profile), 40)}_{result.output_sha256[:8]}.bin"
                 if refresh or not (folder / name).exists():  # a redo writes the report of the newer library
-                    export_result(result, original_path, folder, name, package)
+                    export_result(result, original_path, folder, name, package, store=self.store)
+                else:
+                    from .export import validate_export, verified_download
+
+                    validate_export(result, package, self.store)
+                    verified_download(result, original_path, folder / name)
                 self.counts["gemaakt"] += 1
                 return dict(row, uitkomst="gemaakt", bewijs=result.evidence_level, reden="",
                             bestand=str((folder / name).relative_to(self.folder)))
@@ -399,15 +408,8 @@ class ReadyMade:
         return row
 
     def _make(self, data: bytes, profile: str, package, generate):
-        """A proven tune; the checksum rule is recorded for its family when it was not yet
-        (the user's AutoTuner corrects every file; see the memory note of 30 Nov 2026)."""
-
-        options = self.options("kant-en-klaar.bin")
-        result = self._generate(data, profile, package, options, generate)
-        if not result.integrity["ready_for_use"]:
-            self.store.set_contract(result.family_key, "FLASH_TOOL_CORRECTS_ON_WRITE", CONTRACT_EVIDENCE)
-            result = self._generate(data, profile, package, options, generate)
-        return result
+        """The background builder can read approvals but must never grant them."""
+        return self._generate(data, profile, package, self.options("kant-en-klaar.bin"), generate)
 
     def _generate(self, data: bytes, profile: str, package, options: dict, generate):
         """In a worker process. In this process it needs the lock an upload needs too: opening a file waited

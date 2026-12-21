@@ -134,11 +134,10 @@ class ChoicePool:
         if pool is not None:
             pool.shutdown(wait=False, cancel_futures=True)
 
-    @staticmethod
-    def _key(data: bytes, profile: str, package_id: str, contracts: dict | None, options: dict[str, Any]) -> str:
+    def _key(self, data: bytes, profile: str, package_id: str, contracts: dict | None, options: dict[str, Any]) -> str:
         from . import result_cache
 
-        return result_cache.key(data, profile, package_id, contracts, options)
+        return result_cache.key(data, profile, package_id, contracts, options, root=self.root)
 
     def ahead(self, data: bytes, profile: str, package_id: str, contracts: dict | None,
               options: dict[str, Any]) -> Future | None:

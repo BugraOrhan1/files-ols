@@ -86,6 +86,16 @@ een passend origineel in dezelfde submap: zelfde grootte, overeenkomende
 identificatieteksten en hoogstens 10 % andere bytes. Zijn daar geen passende
 origineelkandidaten, dan zoekt de app ook in de overige voorbeeldmappen.
 Bij gelijke afstand tot verschillende originelen wordt geen koppeling gegokt.
+Binnen dezelfde map krijgt een herkenbaar origineel voorrang. Een naam zoals
+`Rev Limiter`, een bewerkte versie of een kopie van een bekende tune valt af.
+Bij een neutrale naam zoekt het programma naar gedeelde identificatietekst
+of een aanwijzing dat het bestand een uitlezing is.
+
+Bij elke scan vergelijkt het programma de inhoud van beide bestanden met de
+vorige koppeling. Een beter passend origineel kan een eerdere koppeling
+vervangen, zelfs als de tune ongewijzigd is. Verouderde koppelingen zonder
+andere bron gaan naar het archief. De bestanden blijven beschikbaar voor herstel.
+
 Maak daarom per gekocht origineel/tuningpaar een eigen submap. Ook een grote
 voorbeeldenmap wordt bij het bijwerken opnieuw op nieuwe bestanden doorzocht. Tunes met EGR-, DPF-, OPF-,
 AdBlue- of KAT OFF worden ook geleerd. Een OFF-combinatie met expliciet DTC OFF
@@ -232,6 +242,16 @@ Samengevat per ECU-familie en tuningsoort levert dat:
 - een **geleerde ondergrens** per familie als de beschikbare resultaten die
   ondersteunen: minstens 95% voldoende plaatsing vanaf die gelijkenis, met
   minstens vijf resultaten. Gelijke gelijkenis telt altijd samen.
+
+Per profiel kan de ondergrens verder omhoog. Elk origineel telt daarbij
+eenmaal, met de minst gunstige plaatsing van zijn versies. Vanaf de gekozen
+grens moeten minstens vijf verschillende originelen overblijven en moet bij
+minstens 95% de plaatsing voldoen. De hoogste van de ingestelde grens, de
+familiegrens en de profielgrens geldt bij het zoeken naar een passend voorbeeld.
+
+`evaluate-matching` vermeldt hoeveel originelen een tweede referentie uit
+dezelfde familie hebben. Zonder zulke referenties kan de test geen uitspraak
+doen over de herkenning van nieuwe varianten in die familie.
 
 Alleen resultaten van de huidige pakketversie worden samengevat. Een celscore
 staat een kleine afwijking toe en is geen bewijs dat een tune op een echte auto
@@ -400,7 +420,8 @@ Bij het openen wordt elke kandidaat-tuning echt gemaakt. Alleen wat gelukt is ko
 in de lijst, en het resultaat wordt bewaard, zodat kiezen daarna direct gaat.
 De rekenhulpen maken meerdere keuzes tegelijk. Uitkomsten worden ook op schijf
 onthouden (`result_cache.py`): hetzelfde bestand opnieuw openen geeft meteen dezelfde
-antwoorden zolang bibliotheek, code en instellingen gelijk zijn.
+antwoorden zolang bibliotheek, code, checksumregels, A2L-index en instellingen
+gelijk zijn. Na een nieuwe indexering worden oude afwijzingen opnieuw beoordeeld.
 
 ### 8.2 Volgorde
 
@@ -505,6 +526,8 @@ hem breekt wordt geweigerd, er wordt nooit opnieuw ondertekend.
 Voor andere ECU's geldt een **checksumcontract** per familie: de gebruiker legt vast
 dat de flashtool (Autotuner) de checksum van dat ECU-type corrigeert. Het programma
 zegt welke gebieden de tune breekt en beweert nooit dat een bestand veilig is.
+Bevestiging bewaart de gekozen versie en instellingen. De achtergrondtaak
+wacht op een bevestiging en kan een ingetrokken regel niet zelf herstellen.
 
 ---
 
@@ -517,6 +540,9 @@ zegt welke gebieden de tune breekt en beweert nooit dat een bestand veilig is.
   onafhankelijke controle.
 - Er komt een rapport bij: herkenning, match, gebruikte voorbeeld, geplaatste
   wijzigingen, damos-kaartnamen en de checksumstatus.
+- Ook bij een herhaalde download controleert de webapp het origineel, de BIN,
+  het bijbehorende rapport, de pakketversie en de actuele checksumregel.
+  Een afwijking blokkeert de download. De bestaande bestanden blijven staan.
 
 ---
 

@@ -495,10 +495,14 @@ def _strength_choices(package, profiles: list[str], same: list[dict], donors: li
 
 
 def _integrity(family: dict[str, Any], contracts: dict | None) -> dict[str, Any]:
-    contract = contract_for(contracts, family["family_key"])
+    return _contract_state(family["family_key"], family["integrity"]["reference_checksum_states"], contracts)
+
+
+def _contract_state(key: str, states, contracts: dict | None) -> dict[str, Any]:
+    contract = contract_for(contracts, key)
     ready = contract.get("contract") == "FLASH_TOOL_CORRECTS_ON_WRITE"
     return {
-        "reference_checksum_states": family["integrity"]["reference_checksum_states"],
+        "reference_checksum_states": states,
         "contract": contract.get("contract", "UNKNOWN"),
         "contract_evidence": contract.get("evidence", ""),
         "ready_for_use": ready,
@@ -508,6 +512,20 @@ def _integrity(family: dict[str, Any], contracts: dict | None) -> dict[str, Any]
             if ready else "Integriteitsmethode onbekend: export geblokkeerd."
         ),
     }
+
+
+def refresh_integrity(result: GenerationResult, contracts: dict | None) -> GenerationResult:
+    """Re-evaluate approval without reselecting a version or changing the preview bytes."""
+    from dataclasses import replace
+
+    states = result.integrity.get("reference_checksum_states", [])
+    updated = _contract_state(result.family_key, states, contracts)
+    for key in result.integrity.get("required_families", []):
+        state = _contract_state(key, states, contracts)
+        if not state["ready_for_use"]:
+            updated = state
+            break
+    return replace(result, integrity={**result.integrity, **updated})
 
 
 def _named_family(data: bytes, package, family: dict[str, Any]) -> dict[str, Any]:
@@ -1310,6 +1328,7 @@ def _compose(data: bytes, profile_name: str, parts: list[str], package, contract
     ready = all(r.integrity["ready_for_use"] for r in results)
     integrity = next((r.integrity for r in results if not r.integrity["ready_for_use"]), base.integrity) \
         if not ready else base.integrity
+    integrity = dict(integrity, required_families=sorted({r.family_key for r in results}))
     return GenerationResult(
         output=output, family_key=base.family_key, variant_key=base.variant_key, profile=profile_name,
         package_id=base.package_id, input_sha256=base.input_sha256,

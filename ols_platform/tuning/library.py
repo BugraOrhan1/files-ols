@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS pairs (
     family_key TEXT NOT NULL,
     first_seen TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS retired_examples (
+    pair_id TEXT PRIMARY KEY,
+    metadata TEXT NOT NULL,
+    retired_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     started_at TEXT NOT NULL,
@@ -463,6 +468,10 @@ def process_bin_pair(task: dict[str, Any]) -> dict[str, Any]:
         result.update(status="retry_pending", message=str(exc), pairs=[], sha256=None)
         return result
     sha = hashlib.sha256(tuned).hexdigest()
+    if (task.get("tuned_sha256", sha) != sha or
+            ("original_sha256" in task and task["original_sha256"] != hashlib.sha256(original).hexdigest())):
+        result.update(status="retry_pending", message="De bestanden zijn tijdens de scan gewijzigd.", pairs=[], sha256=None)
+        return result
     reason = check_pair(original, tuned)
     if reason:
         result.update(status="rejected", sha256=sha, pairs=[],
@@ -658,8 +667,46 @@ class Library:
     def load_pair(self, pair_id: str, originals_cache: dict[str, bytes] | None = None) -> TrainingPair:
         return load_pair(self.root, pair_id, originals_cache)
 
+    def _retire_loose(self, candidates: set[str]) -> int:
+        """Archive superseded links only. Keep the payloads and references shared with another source."""
+        if not candidates:
+            return 0
+        live = {row[0] for row in self.db.execute(
+            "SELECT DISTINCT j.value FROM files f, json_each(f.pair_ids) j WHERE f.pair_ids != '[]'")}
+        retired = candidates - live
+        if not retired:
+            return 0
+        # A derived example is valid only while both parents remain in the library.
+        for pair_id, in self.db.execute("SELECT pair_id FROM pairs WHERE tuned_version_name LIKE 'afgeleid:%'"):
+            if pair_id not in live:
+                try:
+                    parents = load_pair_meta(self.root, pair_id)["record"].get("derived_from", {})
+                except (OSError, EOFError, ValueError, KeyError):
+                    continue
+                if retired.intersection(parents.values()):
+                    retired.add(pair_id)
+        count = 0
+        for pair_id in retired:
+            row = self.db.execute("SELECT * FROM pairs WHERE pair_id=?", (pair_id,))
+            values = row.fetchone()
+            if values is None:
+                continue
+            meta = dict(zip((c[0] for c in row.description), values))
+            if meta["source"] != LOOSE_SOURCE and not (meta["tuned_version_name"] or "").startswith("afgeleid:"):
+                continue
+            self.db.execute("INSERT OR REPLACE INTO retired_examples VALUES(?,?,?)",
+                            (pair_id, json.dumps(meta), _now()))
+            self.db.execute("DELETE FROM pairs WHERE pair_id=?", (pair_id,))
+            count += 1
+        return count
+
     def _record(self, source_key: str, result: dict[str, Any], stats: dict[str, Any]) -> None:
         status = result["status"]
+        if source_key == LOOSE_SOURCE and status == "retry_pending":
+            # Keep the last confirmed pair while a writer is replacing either file.
+            stats["retry_pending"] += 1
+            stats["errors"].append(f"{Path(result['path']).name}: {result.get('message')}")
+            return
         new = 0
         for meta in result.get("pairs", []):
             new += self.db.execute(
@@ -693,7 +740,8 @@ class Library:
              status, result.get("message", ""), 1, json.dumps([m["pair_id"] for m in result.get("pairs", [])]),
              _now(), SCAN_VERSION),
         )
-        self.db.commit()  # checkpoint per project
+        if source_key != LOOSE_SOURCE:  # Loose links and their retirements are one transaction.
+            self.db.commit()
 
     def scan(self, sources: dict[str, Path], reader: Any, *,
              export_dirs: list[Path] | None = None, max_file_bytes: int = 1 << 30,
@@ -739,11 +787,21 @@ class Library:
                     stats["status"] = "interrupted"
                     continue
                 loose: dict[str, dict[str, Any]] = {}
+                old_links: dict[str, list[str]] = {}
+                replaced: set[str] = set()
+                rejected_links = {}
                 try:
                     if source_key == LOOSE_SOURCE:  # original + tune as plain .bin files
-                        from .binpairs import find_pairs
+                        from .binpairs import find_pairs, pair_key
 
-                        planned, skipped = find_pairs(root)
+                        def known_tune(sha: str) -> bool:
+                            return self.db.execute("SELECT 1 FROM pairs WHERE tuned_sha256=? LIMIT 1", (sha,)).fetchone() is not None
+
+                        planned, skipped = find_pairs(root, known_tune=known_tune, max_file_bytes=max_file_bytes)
+                        old_links = {path: json.loads(ids) for path, ids in self.db.execute(
+                            "SELECT path,pair_ids FROM files WHERE source=? AND pair_ids != '[]'", (source_key,))}
+                        rejected_links = {item["path"]: item["reason"] for item in skipped if item["path"] in old_links}
+                        stats["unpaired"] = len(skipped)
                         loose = {p["tuned"]: p for p in planned}
                         walker = [Path(p["tuned"]) for p in planned]
                         for item in skipped:
@@ -778,7 +836,17 @@ class Library:
                     for path in queue_iter:
                         key = str(path)
                         row = known.get(key)
-                        if row and row[2] in DONE_STATES:
+                        if key in loose:
+                            # A new nearby original changes the pair even when the tune's mtime is unchanged.
+                            plan = loose[key]
+                            expected = pair_key(plan["original_sha256"], plan["tuned_sha256"])
+                            if old_links.get(key) == [expected] and self.db.execute(
+                                    "SELECT 1 FROM pairs WHERE pair_id=? AND original_sha256=? AND tuned_sha256=?",
+                                    (expected, plan["original_sha256"], plan["tuned_sha256"])).fetchone():
+                                stats["skipped_unchanged"] += 1
+                                return_skip(path)
+                                continue
+                        elif row and row[2] in DONE_STATES:
                             try:
                                 st = path.stat()
                             except OSError:
@@ -794,7 +862,8 @@ class Library:
                                 "export_hashes": sorted(export_hashes), "max_file_bytes": max_file_bytes,
                                 "retries": retries, "retry_delay": retry_delay}
                         if key in loose:
-                            task.update(original_path=loose[key]["original"], profile=loose[key]["profile"])
+                            task.update(original_path=plan["original"], profile=plan["profile"],
+                                        original_sha256=plan["original_sha256"], tuned_sha256=plan["tuned_sha256"])
                         processed += 1
                         if pool is None:
                             finish(process_project(task, reader))
@@ -812,6 +881,8 @@ class Library:
                 def finish(result: dict[str, Any]) -> None:
                     nonlocal done, new_total
                     before = stats["new_pairs"]
+                    if result["status"] != "retry_pending":
+                        replaced.update(old_links.get(result["path"], []))
                     self._record(source_key, result, stats)
                     meter.files += 1
                     meter.bytes_read += result.get("bytes", 0)
@@ -821,7 +892,7 @@ class Library:
                         on_file(source_key, done, len(walker))
                     if stats["new_pairs"] > before:
                         new_total += stats["new_pairs"] - before
-                        if on_pairs:
+                        if on_pairs and source_key != LOOSE_SOURCE:
                             on_pairs(new_total)
 
                 limit = workers * 2
@@ -838,8 +909,23 @@ class Library:
                 # let running workers finish so nothing is half-recorded
                 for future in list(pending):
                     finish(future.result())
+                if source_key == LOOSE_SOURCE:
+                    with self.db:
+                        if not stopped() and stats["status"] == "available":
+                            for path, reason in rejected_links.items():
+                                replaced.update(old_links[path])
+                                self.db.execute("UPDATE files SET status='rejected',pair_ids='[]',message=?,"
+                                                "updated_at=? WHERE path=?", (reason, _now(), path))
+                        stats["retired_pairs"] = self._retire_loose(replaced)
+                    if stats["retired_pairs"]:
+                        say(f"{source_key}: {stats['retired_pairs']} verouderde koppelingen gearchiveerd.")
+                    if on_pairs and stats["new_pairs"]:
+                        on_pairs(new_total)
                 if stopped() and stats["status"] == "available":
                     stats["status"] = "interrupted"
+        except BaseException:
+            self.db.rollback()
+            raise
         finally:
             if pool is not None:
                 pool.shutdown(wait=True)
@@ -948,6 +1034,12 @@ class Library:
                                  "reason": "Onbekende versienaam; alleen gebruikt om bewerkte invoer te herkennen."})
             else:
                 groups.setdefault(key, {}).setdefault(row["profile"], []).append(row["pair_id"])
+        if not groups and activate and profiles is None and not holdout_projects and previous is not None:
+            retired = {row[0] for row in self.db.execute(
+                "SELECT pair_id FROM retired_examples WHERE pair_id NOT IN (SELECT pair_id FROM pairs)")}
+            if any(row["pair_id"] in retired for row in previous["training_selection"]):
+                self.store.suspend(previous.package_id)
+                say("Geen geldige voorbeelden meer. Het oude pakket staat in de versiegeschiedenis.")
         if not groups:
             raise ValueError("Nog geen bruikbare voorbeelden (Origineel + getunede versie) gevonden.")
         cache_dir = self.root / "cache" / "variants"

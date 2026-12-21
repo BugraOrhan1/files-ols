@@ -74,6 +74,7 @@ class ReadyMadeTests(unittest.TestCase):
                            ("SW_TWO", "EDC17C64|16", "d" * 64, b"tuned-two-first!"),
                            ("SW_TWO", "EDC17C64|16", "e" * 64, b"good-two-second!")])
             store = Store(root)
+            store.set_contract("MED17|16", "FLASH_TOOL_CORRECTS_ON_WRITE", "explicit test approval")
             calls = []
 
             def generate(data, profile, package, contracts, test=False, **options):
@@ -89,7 +90,7 @@ class ReadyMadeTests(unittest.TestCase):
                     made.notes = ["95 van 100 wijzigingen geplaatst (verschoven)."]
                 return made
 
-            def export(result, original, where, name, package):
+            def export(result, original, where, name, package, *, store):
                 (where / name).write_bytes(result.output)
                 return where / name, where / (name + ".rapport.json")
 
@@ -142,7 +143,7 @@ class ReadyMadeTests(unittest.TestCase):
                                              "Vmax: geen voorbeeld.", {"part_code": "no_similar_original"})
                 return Made(data, profile, True)
 
-            def export(result, original, where, name, package):
+            def export(result, original, where, name, package, *, store):
                 (where / name).write_bytes(result.output)
 
             builder = R.ReadyMade(Store(root), lambda: object(), lambda name: {}, threading.Lock(), lambda: 0.0,
@@ -240,7 +241,7 @@ class ReadyMadeTests(unittest.TestCase):
             def generate(data, profile, package, contracts, test=False, **options):
                 return Made(data, profile, True)
 
-            def export(result, original, where, name, package):
+            def export(result, original, where, name, package, *, store):
                 (where / name).write_bytes(result.output)
                 return where / name, where / (name + ".rapport.json")
 

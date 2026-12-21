@@ -319,7 +319,7 @@ def run_update(root: Path, *, publish_every_pairs: int = 500, publish_every_seco
                 if not stop.is_set():
                     remember_read(root, scan_sources, summary["sources"])
                 for key, st in summary["sources"].items():
-                    new_pairs += st.get("new_pairs", 0)
+                    new_pairs += st.get("new_pairs", 0) + st.get("retired_pairs", 0)
                     if st["status"].startswith("unavailable"):
                         status.say(f"{key}: niet bereikbaar (wat eerder geleerd is blijft bewaard)")
                     else:

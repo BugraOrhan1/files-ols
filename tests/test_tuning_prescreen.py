@@ -39,6 +39,18 @@ class PrescreenTests(unittest.TestCase):
         with mock.patch.object(tr, "CROSS_SIZE_CHECKS", 2), mock.patch.object(tr, "MAX_SHIFT_CHECKS", 2):
             return tr.rank_donors(Package(entries), self.data, "", "stage1")
 
+    def test_learned_profile_threshold_only_tightens_its_own_profile(self):
+        donor = entry("a", self.data)
+        donor["profiles"] = ["stage1", "stage2"]
+        package = Package([donor])
+        changed = bytearray(self.data)
+        changed[:len(changed) // 10] = bytes(len(changed) // 10)
+        data = bytes(changed)
+        floors = {"F": 0.70, "F::stage2": 0.999}
+        self.assertTrue(tr.rank_donors(package, data, "", "stage1", family_floor=floors))
+        self.assertFalse(tr.rank_donors(package, data, "", "stage2", family_floor=floors))
+        self.assertFalse(tr.rank_donors(package, data, "", "stage1", family_floor={"F": 0.999, "F::stage1": 0.70}))
+
     def test_profile_discovery_looks_beyond_the_first_sixteen_eligible_donors(self):
         donors = [{"original_sha256": str(i), "profiles": ["stage1"]} for i in range(16)]
         donors.append({"original_sha256": "opf", "profiles": ["opf_off"]})

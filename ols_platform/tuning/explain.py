@@ -424,17 +424,19 @@ def evaluate(package, store_root: Path, *, limit: int | None = None) -> dict[str
     family_count: dict[str, int] = {}
     for e in entries:
         family_count[e["family_key"]] = family_count.get(e["family_key"], 0) + 1
-    tp = fp = fn = undecided = tested = conflicts = 0
+    tp = fp = fn = undecided = tested = conflicts = with_peer = missing = 0
     for entry in entries:
         if limit is not None and tested >= limit:
             break
         data = store.original(entry["original_sha256"])
         if data is None:
+            missing += 1
             continue
         tested += 1
         report = explain(data, package, store_root=store_root, top=3, exclude={entry["original_sha256"]})
         best = report["candidates"][0] if report["candidates"] else None
         has_peer = family_count.get(entry["family_key"], 0) > 1
+        with_peer += int(has_peer)
         decided = best is not None and best["identity_status"] in (
             "IDENTICAL_CONTENT", "IDENTITY_CONFIRMED", "SAME_FAMILY_OTHER_REVISION")
         if best is not None and best["identity_status"] == "CONFLICT":
@@ -444,12 +446,19 @@ def evaluate(package, store_root: Path, *, limit: int | None = None) -> dict[str
                 tp += 1
             else:
                 fp += 1
+                if has_peer:  # an incorrect family also missed an available correct reference
+                    fn += 1
         else:
             undecided += 1
             if has_peer:
                 fn += 1
     return {"tested": tested, "true_positive": tp, "false_positive": fp, "false_negative": fn,
             "undecided": undecided, "best_is_conflict": conflicts,
+            "with_family_peer": with_peer, "without_family_peer": tested - with_peer,
+            "missing_originals": missing,
+            "coverage_warning": ("Geen tweede origineel uit dezelfde ECU-familie beschikbaar. "
+                                 "Herkenning van nieuwe varianten is hiermee niet te beoordelen."
+                                 if not with_peer else None),
             "precision": tp / (tp + fp) if tp + fp else None,
             "recall": tp / (tp + fn) if tp + fn else None,
             "undecided_share": undecided / tested if tested else None,

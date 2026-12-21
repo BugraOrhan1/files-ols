@@ -432,14 +432,15 @@ def load_hits(root: Path) -> dict[str, Any]:
     return D.library_damos(Path(root))
 
 
-_LOADED: dict[str, tuple[int, Any]] = {}
+_LOADED: dict[str, tuple[tuple[int, int, int], Any]] = {}
 
 
 def _loaded(path: Path, loader: Callable[[Path], Any]) -> Any:
     """``loader(path)``, read again only when the file changed."""
 
     try:
-        stamp = path.stat().st_mtime_ns
+        stat = path.stat()
+        stamp = stat.st_mtime_ns, stat.st_size, stat.st_ino
     except OSError:
         return None
     hit = _LOADED.get(str(path))
@@ -482,7 +483,7 @@ def as_result(data: bytes, profile_name: str, package, contracts, refused):
 
     if profile_name not in PROFILES:
         return None
-    root = store_root_of(package)
+    root = store_root_of(package, require_maps=False)
     if root is None:
         return None
     items = _loaded(root / D.INDEX_FILE, _index_items)

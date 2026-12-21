@@ -164,6 +164,33 @@ def _store(db: sqlite3.Connection, row: dict[str, Any], source: str, key: str) -
     return old is None
 
 
+def _sync_retired(library: sqlite3.Connection, db: sqlite3.Connection, seen: set[str]) -> None:
+    """Remove only evidence previously imported from a now-retired training pair."""
+    if not library.execute("SELECT 1 FROM sqlite_master WHERE name='retired_examples'").fetchone():
+        return
+    retired = library.execute(
+        "SELECT pair_id,metadata FROM retired_examples WHERE pair_id NOT IN (SELECT pair_id FROM pairs)")
+    with db:
+        for pair_id, metadata in retired:
+            if pair_id not in seen:
+                continue
+            row = json.loads(metadata)
+            sha = row["original_sha256"]
+            current = db.execute("SELECT projects,profiles FROM originals WHERE original_sha256=?", (sha,)).fetchone()
+            if current and current[0] <= 1:
+                db.execute("DELETE FROM tokens WHERE original_sha256=?", (sha,))
+                db.execute("DELETE FROM originals WHERE original_sha256=?", (sha,))
+            elif current:
+                profiles = set(filter(None, current[1].split(",")))
+                if not library.execute("SELECT 1 FROM pairs WHERE original_sha256=? AND profile=? LIMIT 1",
+                                       (sha, row["profile"])).fetchone():
+                    profiles.discard(row["profile"])
+                db.execute("UPDATE originals SET projects=projects-1,profiles=? WHERE original_sha256=?",
+                           (",".join(sorted(profiles)), sha))
+            db.execute("DELETE FROM seen WHERE key=?", ("pair:" + pair_id,))
+            seen.remove(pair_id)
+
+
 def build_from_pairs(root: Path | str, *, workers: int = 12, progress: Callable[[str], None] | None = None) -> dict[str, int]:
     """Read every stored example not read before; {'read': n, 'new_originals': n}."""
 
@@ -172,8 +199,11 @@ def build_from_pairs(root: Path | str, *, workers: int = 12, progress: Callable[
     db = connect(root)
     seen = {k[5:] for (k,) in db.execute("SELECT key FROM seen WHERE key LIKE 'pair:%'")}
     library = sqlite3.connect(f"file:{(root / 'library.sqlite3').as_posix()}?mode=ro", uri=True)
-    sources = dict(library.execute("SELECT pair_id, source FROM pairs"))
-    library.close()
+    try:
+        _sync_retired(library, db, seen)
+        sources = dict(library.execute("SELECT pair_id, source FROM pairs"))
+    finally:
+        library.close()
     todo = [p for p in sources if p not in seen]
     jobs = [(str(root), todo[i:i + BATCH]) for i in range(0, len(todo), BATCH)]
     stats = {"read": 0, "new_originals": 0}

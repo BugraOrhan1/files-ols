@@ -453,6 +453,13 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
     ranked = []
     checks = 0
     promising = {item[3] for item in sorted(promising)[:PRESCREEN_CHECKS]}
+
+    def required_similarity(entry):
+        family = entry.get("family_key", "")
+        learned = family_floor or {}
+        profile_min = learned.get(f"{family}::{profile}", 0.0) if profile else 0.0
+        return max(min_similarity, learned.get(family, 0.0), profile_min)
+
     for score, overlap, entry in stage1:
         best = score
         if score < min_similarity and score >= CANDIDATE_FLOOR and checks < MAX_SHIFT_CHECKS and entry.get("anchors"):
@@ -460,7 +467,7 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
             best = max(score, shifted_similarity(data, base64.b64decode(entry["anchors"])))
         elif id(entry) in promising:
             best = max(score, shifted_similarity(data, base64.b64decode(entry["anchors"])))
-        floor = max(min_similarity, (family_floor or {}).get(entry.get("family_key", ""), 0.0))
+        floor = required_similarity(entry)
         if best >= floor:
             ranked.append(dict(entry, similarity=best, same_offset_similarity=score, hint_overlap=overlap))
     cross_size.sort(key=lambda item: (-item[0] - 0.02 * min(item[1], 5), abs(item[2]["size"] - len(data)),
@@ -468,7 +475,7 @@ def _rank_donors(package, data: bytes, hint: str = "", profile: str | None = Non
     for _share, overlap, entry in cross_size[:CROSS_SIZE_CHECKS]:
         larger = entry["size"] > len(data)
         anchors_blob = base64.b64decode(entry["anchors"])
-        floor = max(min_similarity, (family_floor or {}).get(entry.get("family_key", ""), 0.0))
+        floor = required_similarity(entry)
         # a larger read can hold at most len(data)/size of its anchors here
         best = shifted_similarity(data, anchors_blob, 0.3 * len(data) / entry["size"] if larger else 0.3)
         if best >= floor:

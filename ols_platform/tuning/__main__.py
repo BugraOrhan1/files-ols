@@ -177,10 +177,14 @@ def main(argv: list[str] | None = None) -> int:
         if package is None:
             print("Geen actief modelpakket. Koppel een pakket aan of werk de bibliotheek bij.")
             return 2
+        from .practice import read_stats, stats_for_package
+
+        stats = stats_for_package(read_stats(store.root), package["package_id"])
         data = args.original.read_bytes()
         try:
             result = generate(data, args.profile, package, store.contracts(), hint=args.original.name,
-                              min_similarity=args.min_similarity / 100, min_coverage=args.min_coverage / 100)
+                              min_similarity=args.min_similarity / 100, min_coverage=args.min_coverage / 100,
+                              family_floor=stats.get("floors", {}))
         except GenerationRejected as exc:
             print(json.dumps({"status": "AFGEWEZEN", "code": exc.code, "reden": exc.message},
                              indent=2, ensure_ascii=False))
@@ -198,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
         safe_profile = "".join(ch if ch.isalnum() or ch in "_-" else "-" for ch in profile_name).strip("-") or "tuning"
         name = args.name or f"{args.original.stem}_{safe_profile}_{result.output_sha256[:8]}.bin"
         try:
-            out, report = export_result(result, args.original, args.output_dir, name, package)
+            out, report = export_result(result, args.original, args.output_dir, name, package, store=store)
         except ExportBlocked as exc:
             summary.update({"status": "EXPORT GEBLOKKEERD", "code": exc.code, "reden": exc.message})
             print(json.dumps(summary, indent=2, ensure_ascii=False))

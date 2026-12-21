@@ -5,8 +5,9 @@ The library folder ``voorbeelden`` is scanned as the source "Voorbeelden".
 Each file whose name names a tune (``classify_profile``: stage 1, pop & bang,
 ...) is paired with the file in the folder that it differs least from: same
 size, the same identification strings (software stamp, part numbers), and at
-most 10% of the bytes changed (as for WinOLS versions). Files
-whose name names nothing are only candidates for originals. A named emission-off tune may also name DTC removal; standalone DTC-only
+most 10% of the bytes changed (as for WinOLS versions). Unlabelled files need
+identification evidence, and names suggesting edits are excluded. A named
+emission-off tune may also name DTC removal; standalone DTC-only
 examples are not learned.
 
 The ECU family and identity come from the bytes (``ecu_fingerprint``), since
@@ -20,14 +21,16 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections import defaultdict
+from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .ecu_fingerprint import extract_identifiers
 from .identity import learn_identity
 from .learn import TrainingPair, diff_regions
 from .maps import EMISSION_PARTS
-from .ols_versions import classify_profile
+from .ols_versions import classify_profile, suspect_original
 from .package import normalize_family_label
 
 FOLDER = "voorbeelden"
@@ -109,51 +112,105 @@ def _name(path: Path) -> str:
     return path.stem if path.suffix.lower() in IMAGE_EXTENSIONS else path.name
 
 
-def find_pairs(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
-    """Planned pairs ``{"original", "tuned", "profile"}`` and the tunes that were not paired (with why)."""
+def _base_rank(path: Path, profile: str) -> int | None:
+    name = _name(path)
+    ext = path.suffix.lower()
+    if ext in {".mod", ".tun"} or suspect_original(name):
+        return None
+    if profile == "original" or ext in {".ori", ".org", ".original"} or re.search(
+            r"\b(?:ori|org|original|origineel|orginal|stock|factory|serie|standard)\b", name.replace("_", " "), re.I):
+        return 0
+    return 1
 
+
+def pair_key(original_sha: str, tuned_sha: str) -> str:
+    return hashlib.sha256(f"{original_sha}:{tuned_sha}".encode()).hexdigest()[:16]
+
+
+def find_pairs(folder: Path, *, known_tune: Callable[[str], bool] | None = None,
+               max_file_bytes: int = 1 << 30) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """Prefer a valid local base. An ambiguous best match is never resolved by guessing."""
     files = sorted((p for p in Path(folder).rglob("*") if p.is_file() and _is_image(p)),
                    key=lambda p: str(p).lower())
-    named = [(p, classify_profile(_name(p))) for p in files]
-    tunes = [(p, prof) for p, prof in named if prof not in ("original", "other")]
-    bases = [p for p, prof in named if prof in ("original", "other")]
-    size_of = {p: p.stat().st_size for p in files}
-    cache: dict[Path, bytes] = {}
-
-    def data(path: Path) -> bytes:
-        if path not in cache:
-            cache[path] = path.read_bytes()
-        return cache[path]
-
     planned: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
-    for tuned, profile in tunes:
+    bases = defaultdict(list)
+    tunes = []
+    modified = set()
+
+    def skip(path: Path, reason: str) -> None:
+        skipped.append({"file": path.name, "path": str(path), "reason": reason})
+
+    # Bound image memory even for large archives. Read identifiers and hash once per file.
+    @lru_cache(maxsize=8)
+    def data(path: Path) -> bytes:
+        return path.read_bytes()
+
+    @lru_cache(maxsize=None)
+    def digest(path: Path) -> str:
+        return hashlib.sha256(data(path)).hexdigest()
+
+    @lru_cache(maxsize=None)
+    def identifiers(path: Path) -> frozenset[bytes]:
+        return id_strings(data(path))
+
+    for path in files:
+        size = path.stat().st_size
+        if not 0 < size <= max_file_bytes:
+            skip(path, "leeg of te groot")
+            continue
+        profile = classify_profile(_name(path))
+        if profile not in ("original", "other"):
+            modified.add(digest(path))
+            tunes.append((path, profile, size))
+        else:
+            rank = _base_rank(path, profile)
+            if rank is None:
+                modified.add(digest(path))
+                skip(path, "naam wijst op een bewerking of afgekeurde versie; geen origineel")
+            else:
+                bases[size].append((path, rank))
+
+    @lru_cache(maxsize=None)
+    def usable(path: Path) -> bool:
+        sha = digest(path)
+        return sha not in modified and not (known_tune and known_tune(sha))
+
+    for tuned, profile, size in tunes:
         parts = set(profile.split("+"))
         if NOT_LEARNED.intersection(parts) and not EMISSION_PARTS.intersection(parts):
-            skipped.append({"file": tuned.name, "reason": "foutcode-uitschakeling wordt niet geleerd"})
+            skip(tuned, "foutcode-uitschakeling wordt niet geleerd")
             continue
-        candidates = [b for b in bases if size_of[b] == size_of[tuned] and same_software(data(b), data(tuned))]
-        # An explicit folder is a stronger indication of the user's intended
-        # pair than a numerically closer original in another customer's folder.
-        # Keep the historical cross-folder fallback when no local candidate exists.
-        local = [b for b in candidates if b.parent == tuned.parent]
-        if local:
-            candidates = local
-        limit = int(size_of[tuned] * MAX_FRACTION)
+        # A local file only wins once it passes *all* checks, including the distance limit.
+        groups = defaultdict(list)
+        for base, rank in bases[size]:
+            groups[base.parent != tuned.parent, rank].append(base)
+        limit = int(size * MAX_FRACTION)
         best, best_diff, ambiguous = None, limit + 1, False
-        for base in candidates:
-            diff = _differing(data(base), data(tuned), min(limit, best_diff))
-            if 0 < diff < best_diff:
-                best, best_diff, ambiguous = base, diff, False
-            elif best is not None and diff == best_diff and data(base) != data(best):
-                ambiguous = True
+        for group in sorted(groups):
+            for base in groups[group]:
+                if not usable(base):
+                    continue
+                a, b = identifiers(base), identifiers(tuned)
+                if group[1] and not a.intersection(b) and not re.search(
+                        r"\b(?:obd|bench|boot|read|uitlezing)\b", _name(base).replace("_", " "), re.I):
+                    continue
+                if a != b and not same_software(data(base), data(tuned)):
+                    continue
+                diff = _differing(data(base), data(tuned), min(limit, best_diff))
+                if 0 < diff < best_diff:
+                    best, best_diff, ambiguous = base, diff, False
+                elif best is not None and diff == best_diff and digest(base) != digest(best):
+                    ambiguous = True
+            if best is not None:
+                break
         if best is None:
-            skipped.append({"file": tuned.name, "reason": "geen origineel met dezelfde software in de map"})
-            continue
-        if ambiguous:
-            skipped.append({"file": tuned.name, "reason": "meerdere verschillende originelen passen even goed"})
-            continue
-        planned.append({"original": str(best), "tuned": str(tuned), "profile": profile})
+            skip(tuned, "geen origineel met dezelfde software en voldoende bewijs binnen de verschilgrens")
+        elif ambiguous:
+            skip(tuned, "meerdere verschillende originelen passen even goed")
+        else:
+            planned.append({"original": str(best), "tuned": str(tuned), "profile": profile,
+                            "original_sha256": digest(best), "tuned_sha256": digest(tuned)})
     return planned, skipped
 
 
@@ -181,7 +238,7 @@ def build_pair(original: bytes, tuned: bytes, profile: str, name: str) -> Traini
         variant_key = "zonder-id|" + original_sha[:12]
     differing = sum(e - s for s, e in diff_regions(original, tuned, 0))
     return TrainingPair(
-        pair_id=hashlib.sha256(f"{original_sha}:{tuned_sha}".encode()).hexdigest()[:16],
+        pair_id=pair_key(original_sha, tuned_sha),
         family_key=family_key, variant_key=variant_key, identity=identity,
         original=original, tuned=tuned, profile=profile, maps=[],
         record={

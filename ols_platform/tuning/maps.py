@@ -183,14 +183,14 @@ def load_records(root: Path | None, original_sha: str, tuned_sha: str) -> list[d
     return load_all(root, original_sha).get(tuned_sha, [])
 
 
-def store_root_of(package: Any) -> Path | None:
+def store_root_of(package: Any, *, require_maps: bool = True) -> Path | None:
     """Store folder of an installed package (``<store>/packages/<id>.olstune``)."""
 
     path = getattr(package, "path", None)
     if path is None:
         return None
     root = Path(path).parent.parent
-    return root if (root / MAPS_DIR).is_dir() else None
+    return root if not require_maps or (root / MAPS_DIR).is_dir() else None
 
 
 # ----- learning -------------------------------------------------------------

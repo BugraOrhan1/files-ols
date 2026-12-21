@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from ols_platform.tuning.practice import PRACTICE_VERSION, SCHEMA, _ensure_columns, _floor, family_line, stats_for_package, write_stats
+from ols_platform.tuning.practice import (PRACTICE_VERSION, SCHEMA, _ensure_columns, _floor, family_line,
+                                          stats_for_package, summary_line, write_stats)
 
 
 class PracticeAccuracyTests(unittest.TestCase):
@@ -19,6 +20,45 @@ class PracticeAccuracyTests(unittest.TestCase):
     def test_tied_similarities_cannot_discard_a_failure(self):
         self.assertIsNone(_floor([(0.7, 0.0)] + [(0.8, 1.0)] * 5 + [(0.8, 0.0)]))
         self.assertEqual(_floor([(0.7, 0.0), (0.8, 0.0)] + [(0.9, 1.0)] * 5), 0.9)
+
+    def test_threshold_never_rounds_down_over_a_failure(self):
+        floor = _floor([(0.90001, 0)] + [(0.90002, 1)] * 5)
+        self.assertEqual(floor, 0.90002)
+
+    def test_missing_references_are_not_reported_as_zero_accuracy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            db.executescript(SCHEMA)
+            db.execute("INSERT INTO practice(pair_id,package_id,version,family_key,profile,status,code,tested_at) "
+                       "VALUES('a','pkg',?,'F','stage1','failed','no_similar_original','x')", (PRACTICE_VERSION,))
+            stats = write_stats(Path(tmp), db, "pkg")
+            self.assertEqual(stats["total_no_reference"], 1)
+            self.assertIn("Geen score", summary_line(stats))
+            self.assertIn("Geen score", family_line(stats, "F", "stage1"))
+            self.assertEqual(stats["floors"], {})
+
+    def test_profile_specific_threshold_requires_independent_originals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = sqlite3.connect(":memory:")
+            self.addCleanup(db.close)
+            db.executescript(SCHEMA)
+            _ensure_columns(db)
+            db.execute("CREATE TABLE pairs(pair_id TEXT PRIMARY KEY,original_sha256 TEXT)")
+            for i in range(30):
+                # The family looks good overall, but Stage 2 has failed at the lower similarity.
+                profile = "stage2" if i < 6 else "stage1"
+                db.execute("INSERT INTO pairs VALUES(?,?)", (str(i), str(i)))
+                db.execute("INSERT INTO practice(pair_id,package_id,version,family_key,profile,status,score,"
+                           "similarity,tested_at) VALUES(?,'pkg',?,'F',?,'ok',?,?,'x')",
+                           (str(i), PRACTICE_VERSION, profile, int(i != 0), 0.75 if i == 0 else 0.91))
+            stats = write_stats(Path(tmp), db, "pkg")
+            self.assertEqual(stats["floors"], {"F::stage2": 0.91})
+            self.assertEqual(stats["profiles"]["F"]["stage2"]["distinct_originals"], 6)
+            db.execute("UPDATE pairs SET original_sha256='1' WHERE pair_id='2'")
+            stats = write_stats(Path(tmp), db, "pkg")
+            self.assertEqual(stats["floors"], {})
+            self.assertEqual(stats["profiles"]["F"]["stage2"]["distinct_originals"], 5)
 
     def test_profile_statistics_filter_old_packages_and_require_placement(self):
         with tempfile.TemporaryDirectory() as tmp:

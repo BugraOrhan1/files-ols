@@ -34,8 +34,22 @@ def code_stamp() -> str:
         f"{p.name}:{p.stat().st_mtime_ns}" for p in sorted(here.glob("*.py"))).encode()).hexdigest()
 
 
-def key(data: bytes, profile: str, package_id: str, contracts: dict | None, options: dict[str, Any]) -> str:
-    text = json.dumps([hashlib.sha256(data).hexdigest(), profile, package_id, code_stamp(),
+def index_stamp(root: Path | str | None):
+    """The A2L index is replaced independently of the model package."""
+    from .damos import INDEX_FILE
+
+    if root is None:
+        return None
+    try:
+        stat = (Path(root) / INDEX_FILE).stat()
+    except FileNotFoundError:
+        return None
+    return stat.st_mtime_ns, stat.st_size, stat.st_ino
+
+
+def key(data: bytes, profile: str, package_id: str, contracts: dict | None, options: dict[str, Any],
+        *, root: Path | str | None = None) -> str:
+    text = json.dumps([hashlib.sha256(data).hexdigest(), profile, package_id, code_stamp(), index_stamp(root),
                        sorted((contracts or {}).items()), sorted(options.items())], default=str)
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 

@@ -823,6 +823,14 @@ class PackageStore:
                 items.append(dict(summary, path=str(path)))
         return items
 
+    def suspend(self, package_id: str) -> None:
+        """Keep the former package in history when no valid training examples remain."""
+        state = self._state()
+        if state["active"] == package_id:
+            state["history"].append(package_id)
+            state["active"] = None
+            self._write_state(state)
+
     def rollback(self) -> str:
         state = self._state()
         if not state["history"]:

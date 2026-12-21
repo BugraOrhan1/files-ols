@@ -34,7 +34,7 @@ def damos_of(data: bytes, package) -> tuple[dict[str, Any], int, str] | None:
     from .damos_test import _index_items, _loaded
     from .maps import store_root_of
 
-    root = store_root_of(package)
+    root = store_root_of(package, require_maps=False)  # A2L indexing can finish before map learning.
     if root is None:
         return None
     items = _loaded(Path(root) / D.INDEX_FILE, _index_items)
