@@ -16,6 +16,20 @@ from ols_platform.tuning.package import PackageStore, build_package  # noqa: E40
 from ols_platform.tuning.web import TuneService, WebServer, allowed_client  # noqa: E402
 
 
+class PageJavascriptTests(unittest.TestCase):
+    def test_rendered_page_javascript_has_valid_syntax(self):
+        import shutil
+        import subprocess
+        from ols_platform.tuning.web import PAGE
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is niet geïnstalleerd")
+        script = PAGE.split("<script>", 1)[1].split("</script>", 1)[0]
+        checked = subprocess.run([node, "--check"], input=script, text=True, capture_output=True)
+        self.assertEqual(checked.returncode, 0, checked.stderr)
+
+
 class AddressTests(unittest.TestCase):
     def test_only_this_pc_and_tailscale(self):
         for address in ("127.0.0.1", "100.64.0.1", "100.117.16.25", "100.127.255.254"):
@@ -59,6 +73,19 @@ class ServerTests(unittest.TestCase):
             self.assertIn('id="dtc_result"', page)
             self.assertIn('id="dtc_table"', page)
             self.assertIn("Bibliotheek → Instellingen", page)
+
+    def test_web_logs_candidates_and_refusal_for_diagnostics(self):
+        from unittest.mock import Mock
+
+        log = self.web.service.log = Mock()
+        opened = self.post("/api/open", self.pair.original, {"X-File-Name": "auto.bin"})
+        candidate = next(c for c in opened["candidates"] if c["profile"] == "stage2")
+        result = self.post("/api/check", json.dumps({"token": opened["token"], "profile": candidate["profile"]}).encode())
+        self.assertFalse(result["ok"])
+        messages = [str(c) for c in log.info.call_args_list]
+        self.assertTrue(any("kandidaten" in x for x in messages))
+        self.assertTrue(any("OPF/GPF OFF" in x for x in messages))
+        self.assertTrue(any("tuning niet beschikbaar" in x and "stage2" in x for x in messages))
 
     def test_never_listens_on_the_network(self):
         self.assertEqual(len(self.addresses), 1)

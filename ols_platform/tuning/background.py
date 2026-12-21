@@ -176,9 +176,14 @@ READ_FILE = "bronnen_gelezen.json"  # {source: {"path", "found"}} of every sourc
 def read_before(root: Path, sources: dict[str, Path]) -> dict[str, int]:
     """{source: projects} of the large sources that were searched to their end at this same place."""
 
+    from .binpairs import SOURCE_KEY
+
     seen = read_json(root / READ_FILE, {}) or {}
+    # Loose example folders are user-editable: never stop looking for new pairs,
+    # even when this source grows as large as the archived OLS databases.
     return {key: seen[key]["found"] for key, path in sources.items()
-            if key in seen and seen[key].get("path") == str(path) and seen[key].get("found", 0) >= LARGE_SOURCE}
+            if key != SOURCE_KEY and key in seen and seen[key].get("path") == str(path)
+            and seen[key].get("found", 0) >= LARGE_SOURCE}
 
 
 def remember_read(root: Path, sources: dict[str, Path], stats: dict[str, dict[str, Any]]) -> None:

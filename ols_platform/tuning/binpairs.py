@@ -133,6 +133,12 @@ def find_pairs(folder: Path) -> tuple[list[dict[str, Any]], list[dict[str, str]]
             skipped.append({"file": tuned.name, "reason": "foutcode-uitschakeling wordt niet geleerd"})
             continue
         candidates = [b for b in bases if size_of[b] == size_of[tuned] and same_software(data(b), data(tuned))]
+        # An explicit folder is a stronger indication of the user's intended
+        # pair than a numerically closer original in another customer's folder.
+        # Keep the historical cross-folder fallback when no local candidate exists.
+        local = [b for b in candidates if b.parent == tuned.parent]
+        if local:
+            candidates = local
         limit = int(size_of[tuned] * MAX_FRACTION)
         best, best_diff, ambiguous = None, limit + 1, False
         for base in candidates:

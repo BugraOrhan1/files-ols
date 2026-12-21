@@ -39,6 +39,27 @@ class PrescreenTests(unittest.TestCase):
         with mock.patch.object(tr, "CROSS_SIZE_CHECKS", 2), mock.patch.object(tr, "MAX_SHIFT_CHECKS", 2):
             return tr.rank_donors(Package(entries), self.data, "", "stage1")
 
+    def test_profile_discovery_looks_beyond_the_first_sixteen_eligible_donors(self):
+        donors = [{"original_sha256": str(i), "profiles": ["stage1"]} for i in range(16)]
+        donors.append({"original_sha256": "opf", "profiles": ["opf_off"]})
+        with mock.patch.object(tr, "rank_donors", return_value=donors) as ranked:
+            profiles, near = tr.transfer_profiles(Package([]), self.data, "hint", 0.8, {"F": 0.9})
+        self.assertEqual(profiles, ["stage1", "opf_off"])
+        self.assertEqual(near, donors)  # strength variants can also be found on the later donors
+        self.assertEqual(ranked.call_args.args[3:], (None, 0.8, None, {"F": 0.9}))
+
+    def test_profile_discovery_does_not_bypass_generation_checks(self):
+        from ols_platform.tuning.choices import check_all
+        from ols_platform.tuning.generate import GenerationRejected
+
+        with mock.patch.object(tr, "rank_donors", return_value=[{"profiles": ["opf_off"]}]):
+            profiles, _ = tr.transfer_profiles(Package([]), self.data)
+        def refuse(_profile):
+            raise GenerationRejected("incomplete", "Wijzigingen niet volledig geplaatst")
+        result = check_all(refuse, [(p, p) for p in profiles])
+        self.assertEqual(result["ok"], [])
+        self.assertEqual(result["no"][0][0], "opf_off")
+
     def test_share_per_donor(self):
         pkg = Package([entry("a", self.data), entry("b", image(2))])
         self.assertEqual(tr.prescreen(pkg, self.data), [1.0, 0.0])

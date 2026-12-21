@@ -111,6 +111,23 @@ class FindPairsTests(unittest.TestCase):
             self.assertEqual(len(planned), 1)
             self.assertEqual(skipped, [])
 
+    def test_own_example_folder_wins_over_a_closer_original_elsewhere(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bought, elsewhere = root / "gekocht", root / "andere-klant"
+            bought.mkdir()
+            elsewhere.mkdir()
+            original = image(1)
+            modified = tune(original, 0x3000, 0x50, 30)
+            nearer = bytearray(original)
+            nearer[0x3000:0x300A] = modified[0x3000:0x300A]
+            (bought / "BMW origineel.bin").write_bytes(original)
+            (bought / "BMW OPF OFF.bin").write_bytes(modified)
+            (elsewhere / "andere klant origineel.bin").write_bytes(bytes(nearer))
+            planned, skipped = find_pairs(root)
+            self.assertEqual(skipped, [])
+            self.assertEqual(Path(planned[0]["original"]), bought / "BMW origineel.bin")
+
     def test_original_without_extension_is_paired(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -161,6 +178,32 @@ class ScanTests(unittest.TestCase):
                 package = store.load_active()
                 self.assertIn(profile, available_profiles(original, package)[2])
                 self.assertEqual(generate(original, profile, package).output, modified)
+
+    def test_learned_opf_donor_can_be_checked_on_a_stage1_target(self):
+        from ols_platform.tuning.generate import generate
+        from tuning_fixtures import make_original
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = PackageStore(Path(tmp) / "store")
+            folder = store.root / FOLDER / "BMW OPF"
+            folder.mkdir(parents=True)
+            original = make_original(1)
+            donor_opf = tune(original, 0x4000, 0x00)
+            target = tune(original, 0x5500, 0xA4)  # independent customer Stage 1
+            (folder / "BMW_20i_OBD_VR.bin").write_bytes(original)
+            (folder / "BMW Only Options OPF OFF.bin").write_bytes(donor_opf)
+            library = Library(store)
+            try:
+                scan = library.scan(examples_source(store.root), None, workers=1)
+                self.assertEqual(scan["sources"][SOURCE_KEY]["new_pairs"], 1)
+                library.train(workers=1)
+            finally:
+                library.close()
+            result = generate(target, "opf_off", store.load_active(), on_top=True, tuned=True)
+            self.assertEqual(result.evidence_level, "DONOR_TRANSFER")
+            self.assertEqual(result.identity["coverage"], 1.0)
+            self.assertEqual(result.output, tune(target, 0x4000, 0x00))
+            self.assertFalse(result.integrity["ready_for_use"])
 
     def test_scan_learns_loose_pairs_and_skips_them_when_unchanged(self):
         with tempfile.TemporaryDirectory() as tmp:

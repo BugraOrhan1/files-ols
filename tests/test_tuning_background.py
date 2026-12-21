@@ -111,6 +111,11 @@ class ReadBefore(unittest.TestCase):
                 "groot": {"status": "available", "found": 50_000}, "klein": {"status": "available", "found": 10},
                 "weg": {"status": "unavailable: x", "found": 0}})
             self.assertEqual(read_before(root, sources), {"groot": 50_000})
+            # Even a large folder of individually added examples is rescanned.
+            from ols_platform.tuning.binpairs import SOURCE_KEY
+            large_examples = {SOURCE_KEY: root / "voorbeelden"}
+            remember_read(root, large_examples, {SOURCE_KEY: {"status": "available", "found": 50_000}})
+            self.assertEqual(read_before(root, large_examples), {})
             self.assertEqual(read_before(root, {"groot": Path("E:/anders")}), {})  # another folder under that name
 
 

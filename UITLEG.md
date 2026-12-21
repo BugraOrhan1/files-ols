@@ -81,9 +81,13 @@ blijft noodzakelijk en de uitkomst moet gecontroleerd worden.
 ### 3.3 Losse voorbeelden (`binpairs.py`)
 
 In de map `voorbeelden` in de bibliotheek mogen losse `.bin`-bestanden staan.
-Een bestand waarvan de naam een tuning noemt, wordt gekoppeld aan het bestand in
-dezelfde map waar het het minst van verschilt: zelfde grootte, dezelfde
-identificatieteksten en hoogstens 10 % andere bytes. Tunes met EGR-, DPF-, OPF-,
+Een bestand waarvan de naam een tuning noemt, wordt bij voorkeur gekoppeld aan
+een passend origineel in dezelfde submap: zelfde grootte, overeenkomende
+identificatieteksten en hoogstens 10 % andere bytes. Zijn daar geen passende
+origineelkandidaten, dan zoekt de app ook in de overige voorbeeldmappen.
+Bij gelijke afstand tot verschillende originelen wordt geen koppeling gegokt.
+Maak daarom per gekocht origineel/tuningpaar een eigen submap. Ook een grote
+voorbeeldenmap wordt bij het bijwerken opnieuw op nieuwe bestanden doorzocht. Tunes met EGR-, DPF-, OPF-,
 AdBlue- of KAT OFF worden ook geleerd. Een OFF-combinatie met expliciet DTC OFF
 in de naam wordt als combinatie geleerd, niet als losse OFF-tune; alleen DTC OFF
 wordt niet uit losse voorbeelden geleerd.

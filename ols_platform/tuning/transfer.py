@@ -55,6 +55,7 @@ MAX_DONORS_TRIED = 8
 BUDGET_SIZE = 0x200000     # file size the edit budget is meant for
 EDIT_BUDGET = 36000        # donor changes placed per transfer at most (a large file with no good donor stays quick)
 MAX_DONORS_FALLBACK = 24   # ... when none of the first ones places the whole tune
+MAX_PROFILE_DONORS = 256   # discover different profiles beyond the nearest 16 donors
 # Donors at least this similar count as the same software for 'already partly tuned' proof.
 NEARLY_IDENTICAL = 0.95     # ranked before donors that only share their numbers
 SAME_SOFTWARE_SIMILARITY = 0.999
@@ -572,11 +573,18 @@ def _identity_confirmed_now(package, data: bytes) -> dict[str, str]:
 
 def transfer_profiles(package, data: bytes, hint: str = "", min_similarity: float = DEFAULT_MIN_SIMILARITY,
                       family_floor: dict[str, float] | None = None) -> tuple[list[str], list[dict[str, Any]]]:
-    donors = rank_donors(package, data, hint, None, min_similarity, None, family_floor)[:MAX_DONORS_TRIED * 2]
+    # Many near-identical Stage 1 donors can occupy the first 16 places and
+    # hide a different profile that belongs to another eligible donor. Looking
+    # farther only nominates profiles: the profile-specific transfer still
+    # ranks its own donors and applies all identity and placement checks.
+    ranked = rank_donors(package, data, hint, None, min_similarity, None, family_floor)
+    donors = ranked[:MAX_PROFILE_DONORS]
     profiles: list[str] = []
+    seen: set[str] = set()
     for donor in donors:
         for profile in donor.get("profiles", []):
-            if profile not in profiles:
+            if profile not in seen:
+                seen.add(profile)
                 profiles.append(profile)
     return profiles, donors
 

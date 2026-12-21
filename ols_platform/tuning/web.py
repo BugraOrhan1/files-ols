@@ -184,6 +184,13 @@ class TuneService:
         found = candidates(profiles, versions, test_choices(profiles) if family is not None else
                            unknown_file_choices(GenerationRejected("no_family", "")),
                            family_text)
+        if self.log:
+            self.log.info("Web: origineel %s (%d bytes), familie %s, pakket %s; kandidaten: %s%s", safe, len(data),
+                          (family or {}).get("family_key", "onbekend"), package["package_id"],
+                          ", ".join(p for p, _ in found[:100]) or "geen", " …" if len(found) > 100 else "")
+            if not any(p.partition("@")[0] == "opf_off" for p, _ in found):
+                self.log.info("Web: losse OPF/GPF OFF is niet als kandidaat gevonden voor %s; "
+                              "dat bewijst niet dat de bibliotheek geen OPF-voorbeelden bevat", safe)
         token = secrets.token_urlsafe(18)
         self.sessions[token] = {"path": path, "name": safe, "at": time.time(), "versions": {},
                                 "candidates": dict(found), "checked": {}}
@@ -254,6 +261,8 @@ class TuneService:
         if result is None:
             session.setdefault("failed", set()).add(profile)
             session.setdefault("reasons", []).append(why)
+            if self.log and len(session["reasons"]) <= 50:
+                self.log.info("Web: tuning niet beschikbaar voor %s: %s – %s", session["name"], profile, why)
             edited = why.startswith("EDITED:")  # the file is tuned: the page says so when nothing can be added
             if edited:
                 session["tuned"] = True
@@ -820,7 +829,7 @@ $("dtcbtn").onclick=()=>$("dtcfile").click();
 $("dtcfile").onchange=async()=>{const f=$("dtcfile").files[0];if(!f)return;setBusy(true);
  const result=$("dtc_result"),table=$("dtc_table"),body=table.querySelector("tbody");body.replaceChildren();table.hidden=true;
  result.hidden=false;result.textContent="DTC-analyse loopt…";
- try{const j=await call("/api/dtc-analyze",{method:"POST",body:await f.arrayBuffer()});result.textContent=j.title+"\n"+j.text;
+ try{const j=await call("/api/dtc-analyze",{method:"POST",body:await f.arrayBuffer()});result.textContent=j.title+"\\n"+j.text;
   const rows=[...j.analysis.maps.map(m=>[m.offset,m.name,"A2L-kandidaat: "+m.description]),
               ...j.analysis.strings.map(m=>[m.offset,m.code,"Tekst, onbevestigd"])];
   for(const row of rows){const tr=document.createElement("tr");for(const value of ["0x"+row[0].toString(16).toUpperCase(),row[1],row[2]]){
